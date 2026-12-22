@@ -271,6 +271,7 @@ const CATS: &[(&str, &str, &str, u8)] = &[
     ("Панелі інструментів", "Події (сценарії Rhai)", "події сценарій rhai запуск вхід у теку автоматично виділення операція вкладка нові файли", 22),
     ("Система", "Windows і фоновий режим", "ctrl+alt+e глобальна клавіша провідник заміна адміністратор фон трей автозапуск windows робочий стіл", 5),
     ("Система", "Скидання й резервна копія", "скинути заводські типові резервна копія експорт імпорт відновити флешка портативна backup", 17),
+    ("Система", "Інші програми й помічники", "mcp api json командний рядок команди скрипт автоматизація помічник ші claude autohotkey керування ззовні", 28),
 ];
 
 /// Page groups and their icons (the order is as in `CATS`).
@@ -395,6 +396,10 @@ impl SettingsWin {
             }
             14 => n.label_defs = dn.label_defs.clone(),
             27 => n.fmt_carry = dn.fmt_carry,
+            28 => {
+                n.remote_api = dn.remote_api;
+                n.remote_mcp = dn.remote_mcp;
+            }
             15 => {
                 s.folder_sizes = d.folder_sizes;
                 n.sizes_local = dn.sizes_local;
@@ -970,7 +975,7 @@ impl SettingsWin {
             }
             3 => self.keys_page(ui),
             4 => self.nav_page(ui),
-            6..=16 | 18..=27 => self.more_pages(ui),
+            6..=16 | 18..=28 => self.more_pages(ui),
             17 => {
                 if let Some(o) = self.backup_page(ui) {
                     *out = Some(o);
@@ -1102,7 +1107,7 @@ impl SettingsWin {
     }
 
     fn more_pages(&mut self, ui: &mut egui::Ui) {
-        if matches!(self.page, 18..=26) {
+        if matches!(self.page, 18..=26 | 28) {
             return self.extra_pages(ui);
         }
         let n = &mut self.s.nav;
@@ -1164,7 +1169,7 @@ impl SettingsWin {
                 note(ui, crate::i18n::t("Лише на дисках NTFS; час зміни файлу не змінюється. Без цього мітки пам'ятаються лише за шляхом у teka.json."));
                 head(ui, crate::i18n::t("Мітки"));
                 for (name, c) in crate::tools::labels() {
-                    ui.label(RichText::new(format!("●  {name}")).color(c));
+                    ui.label(RichText::new(format!("●  {}", crate::i18n::t(name))).color(c));
                 }
                 note(ui, crate::i18n::t("Назви й кольори міток змінюються на сторінці «Визначення міток»."));
                 note(ui, crate::i18n::t("Мітка ставиться правим кліком → «Мітка» або в меню «Інструменти». Щоб мітити файли автоматично за умовами — Інструменти → Бібліотека фільтрів → «Мітити файли, що підходять»."));
@@ -1317,9 +1322,9 @@ impl SettingsWin {
                 let mut defs = if n.label_defs.len() == defaults.len() { n.label_defs.clone() } else { defaults.clone() };
                 egui::Grid::new("label-defs").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
                     for (i, (name, rgb)) in defs.iter_mut().enumerate() {
-                        let shown = if name.trim().is_empty() { crate::tools::LABELS[i].0.to_string() } else { name.clone() };
+                        let shown = if name.trim().is_empty() { crate::i18n::t(crate::tools::LABELS[i].0).to_string() } else { name.clone() };
                         ui.label(RichText::new(format!("●  {shown}")).color(Color32::from_rgb(rgb[0], rgb[1], rgb[2])));
-                        ui.add_sized([200.0, 22.0], TextEdit::singleline(name).hint_text(crate::tools::LABELS[i].0));
+                        ui.add_sized([200.0, 22.0], TextEdit::singleline(name).hint_text(crate::i18n::t(crate::tools::LABELS[i].0)));
                         ui.color_edit_button_srgb(rgb);
                         if ui.add(crate::menuicons::gbutton(ui, "↺").small()).on_hover_text(crate::i18n::t("Типова назва й колір")).clicked() {
                             *name = String::new();
@@ -1392,7 +1397,7 @@ mod tests {
         assert!(CATS.iter().all(|c| GROUPS.iter().any(|g| g.0 == c.0)), "сторінка без групи не видна ліворуч");
         let mut pages: Vec<u8> = CATS.iter().map(|c| c.3).collect();
         pages.sort();
-        assert_eq!(pages, (0..=27).collect::<Vec<u8>>());
+        assert_eq!(pages, (0..=28).collect::<Vec<u8>>());
         let c = crate::config::Config::default();
         let s = Settings {
             theme: c.theme,

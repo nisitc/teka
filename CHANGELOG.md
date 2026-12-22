@@ -2,6 +2,35 @@
 
 English release notes. The release description on GitHub is taken from the “What's new in X.Y” section below, followed by the Ukrainian notes from [DOCS.md](DOCS.md).
 
+### What's new in 0.51
+- **The viewer opens on the monitor where you closed it last**, photos and documents alike, also after Teka is restarted. If that monitor is no longer connected, Windows chooses the place as before.
+- On any monitor the viewer window now stays within its edges and grows from its centre; before, this worked on the main one only.
+- **More picture formats in the viewer and thumbnails**: PCX, PPM/PGM/PBM/PNM/PAM, QOI, Radiance HDR, Krita (KRA), OpenRaster (ORA), Apple icons (ICNS), cursors (CUR), JPEG XL, and more DDS textures (uncompressed, half floats, BC4 and BC5). Raw photos: CR3, CRW, NRW, RAF, PEF, SRW, SR2, SRF, RWL, 3FR, IIQ, MRW, ERF, KDC, DCR, MEF. Raw photos need the decoder that comes with Windows 11; JPEG XL — the free “JPEG XL Image Extension” from the Microsoft Store.
+- **Progressive JPEGs open faster**: Windows decodes this kind, common on the web, slowly; Teka now uses another decoder for them.
+- **Icons show their largest picture**, not the first one; some ICO files that did not open now do.
+- **Commands for other programs** (off by default: *Settings → System → Other programs and assistants*). Scripts, AutoHotkey or Stream Deck can ask Teka what is open and selected, open a folder and select files; the answer is JSON:
+  - `Teka.exe --state` — the panes, their tabs and the selected files of every window;
+  - `Teka.exe --open <path> [--pane=left|right|active|other] [--new-tab]` — open a folder; a file is shown in its folder, not run;
+  - `Teka.exe --select <path> <path> …` — select files of one folder.
+  - Exit codes: 0 — done, 1 — wrong path or option, 2 — Teka is not running, 3 — turned off in the settings, 4 — no reply. In a PowerShell script read the answer through a pipe or a variable: `$s = & Teka.exe --state | ConvertFrom-Json`.
+- **MCP server for AI assistants** (`Teka.exe --mcp`, off by default, on the same page). An assistant sees what is open and selected, lists folders and searches for files. Read only: it cannot change, open or delete files, does not get their contents, and network addresses are not allowed. The page has a button that copies the settings for the assistant.
+
+### What's new in 0.50.5
+- **Folder synchronization always opens its window**: with the same folder in both panes it only showed a line at the top, which was often cut off. Now both folders can be chosen in the window itself.
+- **The synchronization window can be resized**, and a wider window gives its width to the file names.
+- **Synchronization deletes only what is surely extra**: a folder that could not be read (a disconnected drive, no access) is skipped with a warning; before, “Mirror to the right” took it for empty and offered to delete everything on the other side. The same goes for files that are hidden or filtered out on one side only.
+
+### What's new in 0.50.4
+- **The folder tree is no longer thrown to its beginning**: 0.50.3 broke scrolling past a folder that also stands higher in the tree, such as your user folder, which is “Home” at the top. The arrow keys in the tree go past such folders as well.
+- **The favorites bar shows the folders' own icons**, also in its menus; before, every folder was yellow.
+- **The title bar follows the theme at once**: after switching to the black theme it stayed grey until the next start.
+- **Label and status names are translated** in all languages; they were shown in Ukrainian in some menus.
+
+### What's new in 0.50.3
+- **The folder tree scrolls to the end and stays there**: if a folder stood in the tree twice (Downloads on its drive and in Libraries) and was expanded in one place, its rows vanished as soon as they left the view, and the tree was thrown back.
+- **The tree knows where Google Drive is**: when a tab with a cloud or a server is open, the tree goes to its row and highlights it. Before, the branch of the last folder could vanish, and the tree stopped anywhere.
+- **Nothing moves when folders appear or vanish above**: the rows you are looking at stay in their place. A branch with thousands of folders opens at once, without a run through all of them.
+
 ### What's new in 0.50.2
 - **New ▸ on servers and in clouds**: a folder or a text document, with a right click on an empty place or on a file. The menu of Windows does not work there, so Teka has its own.
 - **The names in the folder tree are not cut any more**: after a visit to a deep folder the tree stayed moved sideways, and the names on the left were cut. Now it goes back by itself, and a thin bar at the bottom moves it when names do not fit (Shift + wheel too).
