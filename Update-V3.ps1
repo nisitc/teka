@@ -26,9 +26,15 @@ function Run-Checked($Program, [string[]] $Arguments) {
     }
 }
 
-$step = 'Find Git for Windows'
-Set-Location -LiteralPath $PSScriptRoot
+$step = 'Start update'
+$logPath = Join-Path $env:LOCALAPPDATA 'Teka-V3-update.log'
+$transcribing = $false
 try {
+    Start-Transcript -LiteralPath $logPath | Out-Null
+    $transcribing = $true
+    Write-Host "Update log: $logPath"
+    Set-Location -LiteralPath $PSScriptRoot
+    $step = 'Find Git for Windows'
     $gitExe = Find-Git
     $step = 'Check repository'
     if ((Run-Checked $gitExe @('branch', '--show-current')) -ne 'main') {
@@ -73,10 +79,12 @@ try {
     }
 
     $step = 'Build release'
+    Write-Host "$step. The first build of a new version can take several minutes."
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'teka\target'
     $manifest = Join-Path $PSScriptRoot 'teka\Cargo.toml'
     Run-Checked rustup @('run', $toolchain, 'cargo', 'build', '--manifest-path', $manifest, '--locked', '--release')
     $step = 'Run release tests'
+    Write-Host "$step. Compiling the test executable can take several more minutes."
     Run-Checked rustup @('run', $toolchain, 'cargo', 'test', '--manifest-path', $manifest, '--locked', '--release')
 
     $step = 'Replace Teka-Thai-v3.exe'
@@ -109,4 +117,6 @@ try {
 } catch {
     Write-Host "Stopped during ${step}: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
+} finally {
+    if ($transcribing) { Stop-Transcript | Out-Null }
 }
