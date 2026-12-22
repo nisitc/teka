@@ -1,5 +1,24 @@
 $ErrorActionPreference = 'Stop'
 
+function Find-Git {
+    $command = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+
+    $roots = @(
+        (Get-ItemProperty 'HKCU:\SOFTWARE\GitForWindows' -ErrorAction SilentlyContinue).InstallPath
+        (Get-ItemProperty 'HKLM:\SOFTWARE\GitForWindows' -ErrorAction SilentlyContinue).InstallPath
+        "$env:LOCALAPPDATA\Programs\Git"
+        "$env:ProgramFiles\Git"
+        "${env:ProgramFiles(x86)}\Git"
+    )
+    foreach ($root in $roots) {
+        if (!$root) { continue }
+        $candidate = Join-Path $root 'cmd\git.exe'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    throw 'Git for Windows was not found. Install it from https://git-scm.com/download/win and run the updater again.'
+}
+
 function Run-Checked($Program, [string[]] $Arguments) {
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) {
@@ -7,27 +26,29 @@ function Run-Checked($Program, [string[]] $Arguments) {
     }
 }
 
-$step = 'Check repository'
+$step = 'Find Git for Windows'
 Set-Location -LiteralPath $PSScriptRoot
 try {
-    if ((Run-Checked git @('branch', '--show-current')) -ne 'main') {
+    $gitExe = Find-Git
+    $step = 'Check repository'
+    if ((Run-Checked $gitExe @('branch', '--show-current')) -ne 'main') {
         throw 'Switch to main before updating.'
     }
-    git rev-parse --quiet --verify MERGE_HEAD *> $null
+    & $gitExe rev-parse --quiet --verify MERGE_HEAD *> $null
     if ($LASTEXITCODE -eq 0) {
         throw 'A merge is in progress. Resolve it and run git merge --continue, or run git merge --abort.'
     }
-    if (Run-Checked git @('status', '--porcelain')) {
+    if (Run-Checked $gitExe @('status', '--porcelain')) {
         throw 'Commit or stash local changes before updating.'
     }
-    $null = Run-Checked git @('var', 'GIT_COMMITTER_IDENT')
+    $null = Run-Checked $gitExe @('var', 'GIT_COMMITTER_IDENT')
     $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
     $null = Get-Command rustup -ErrorAction Stop
     $toolchain = 'stable-x86_64-pc-windows-msvc'
     Run-Checked rustup @('run', $toolchain, 'rustc', '--version')
 
     $step = 'Find the latest stable upstream tag'
-    $tags = Run-Checked git @('ls-remote', '--tags', '--refs', '--sort=-version:refname', 'upstream', 'refs/tags/v*')
+    $tags = Run-Checked $gitExe @('ls-remote', '--tags', '--refs', '--sort=-version:refname', 'upstream', 'refs/tags/v*')
     $release = foreach ($line in $tags) {
         if ($line -match '^([0-9a-f]+)\s+refs/tags/(v\d+\.\d+\.\d+)$') {
             @{ Hash = $Matches[1]; Tag = $Matches[2] }
@@ -37,17 +58,17 @@ try {
     if (!$release) { throw 'No stable upstream tag found.' }
     $tag = $release.Tag
     Write-Host "Updating to $tag"
-    Run-Checked git @('fetch', '--no-tags', 'upstream', 'tag', $tag)
-    if ((Run-Checked git @('rev-parse', "refs/tags/$tag")) -ne $release.Hash) {
+    Run-Checked $gitExe @('fetch', '--no-tags', 'upstream', 'tag', $tag)
+    if ((Run-Checked $gitExe @('rev-parse', "refs/tags/$tag")) -ne $release.Hash) {
         throw "The local tag $tag does not match upstream."
     }
 
     $step = 'Sync local main with the fork'
-    Run-Checked git @('pull', '--ff-only', 'origin', 'main')
+    Run-Checked $gitExe @('pull', '--ff-only', 'origin', 'main')
     $step = "Merge $tag"
-    git merge --no-edit "refs/tags/$tag"
+    & $gitExe merge --no-edit "refs/tags/$tag"
     if ($LASTEXITCODE -ne 0) {
-        git status --short
+        & $gitExe status --short
         throw 'Merge stopped. If there are conflicts, resolve them, stage the files and run git merge --continue. Then run this updater again.'
     }
 
@@ -82,7 +103,7 @@ try {
     }
 
     $step = 'Push tested merge to GitHub'
-    Run-Checked git @('push', 'origin', 'main')
+    Run-Checked $gitExe @('push', 'origin', 'main')
     Write-Host "Done. Built $exe and pushed main."
     exit 0
 } catch {
