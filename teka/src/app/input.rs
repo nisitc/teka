@@ -13,6 +13,18 @@ impl App {
             return;
         }
         let (events, focused) = ctx.input(|i| (i.events.clone(), i.focused));
+        // Use the active pane's history, including when the folder tree has focus.
+        if focused {
+            for event in &events {
+                if let egui::Event::PointerButton { button, pressed: true, .. } = event {
+                    match button {
+                        egui::PointerButton::Extra1 => self.actions.push(Action::Back(self.active)),
+                        egui::PointerButton::Extra2 => self.actions.push(Action::Fwd(self.active)),
+                        _ => {}
+                    }
+                }
+            }
+        }
         if self.show_tree && self.tree.focus {
             // the tree has the focus: its own keys; for the list only combinations with Ctrl/Alt and the F keys work
             let cur = self.panes[self.active].tab().loc.dir().map(Path::to_path_buf);

@@ -1,0 +1,27 @@
+{
+  "name": "Explorer Colors Light",
+  "base": "light",
+  "accent": "#0067c0",
+  "colors": {
+    "list_bg": "#ffffff",
+    "faint": "#ffffff",
+    "side": "#fafafa",
+    "panel": "#f9f9f9",
+    "toolbar": "#f9f9f9",
+    "tabs": "#f0f0f0",
+    "head": "#f9f9f9",
+    "head_active": "#f9f9f9",
+    "window": "#fafafa",
+    "field": "#ffffff",
+    "button": "#eeeeee",
+    "control": "#ebebeb",
+    "selection": "#cce8ff",
+    "hover": "#edf6ff",
+    "line": "#dedede",
+    "text": "#1b1b1b",
+    "dim": "#565656",
+    "title": "#f0f0f0",
+    "path_active": "#f0f6fc",
+    "bar_fill": "#0067c0"
+  }
+}

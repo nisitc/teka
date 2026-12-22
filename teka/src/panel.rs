@@ -867,14 +867,14 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
                     cx.actions.push(Action::SelectTab(pi, i));
                 }
             }
-            // files dropped on a tab are copied to its folder (Shift — moved)
+            // files dropped on a tab are moved to its folder (Ctrl — copied)
             if let Loc::Dir(d) = &t.loc {
                 let ctx = ui.ctx().clone();
                 if egui::DragAndDrop::has_payload_of_type::<crate::app::DragFiles>(&ctx) && r.contains_pointer() {
                     ui.painter().rect_stroke(r.rect, 3.0, Stroke::new(1.5_f32, accent()), egui::StrokeKind::Inside);
                     if ctx.input(|i| i.pointer.any_released()) {
                         if let Some(pl) = egui::DragAndDrop::take_payload::<crate::app::DragFiles>(&ctx) {
-                            let mv = ctx.input(|i| i.modifiers.shift);
+                            let mv = ctx.input(|i| pl.move_on_drop(i.modifiers));
                             if !pl.paths.iter().any(|p| p == d) {
                                 cx.actions.extend(pl.drop_into(d, mv));
                             }

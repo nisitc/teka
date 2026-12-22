@@ -717,7 +717,7 @@ impl Tree {
                     self.sel = Some(path.to_path_buf());
                     self.sel_shown = self.sel.clone(); // it is under the mouse
                 }
-                // files dragged onto a folder of the tree: copy (Shift — move)
+                // files dragged onto a folder of the tree: move (Ctrl — copy)
                 let ctx = ui.ctx().clone();
                 if egui::DragAndDrop::has_payload_of_type::<crate::app::DragFiles>(&ctx) && r.contains_pointer() {
                     ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, egui::Stroke::new(1.5_f32, crate::app::accent()), egui::StrokeKind::Inside);
@@ -727,7 +727,7 @@ impl Tree {
                     }
                     if ctx.input(|i| i.pointer.any_released()) {
                         if let Some(pl) = egui::DragAndDrop::take_payload::<crate::app::DragFiles>(&ctx) {
-                            let mv = ctx.input(|i| i.modifiers.shift);
+                            let mv = ctx.input(|i| pl.move_on_drop(i.modifiers));
                             if !pl.paths.iter().any(|p| path.starts_with(p)) {
                                 cx.actions.extend(pl.drop_into(path, mv));
                             }

@@ -1339,8 +1339,8 @@ uk: Швидкий перехід за назвою
 es: Salto rápido por nombre
 uk: Перетягування
 es: Arrastrar y soltar
-uk: Копіювати в іншу панель або теку (Shift — перемістити)
-es: Copiar al otro panel o a una carpeta (Mayús — mover)
+uk: Перемістити в іншу панель або теку (Ctrl — копіювати)
+es: Mover al otro panel o a una carpeta (Ctrl — copiar)
 uk: Не вдалося змінити шпалери
 es: No se pudo cambiar el fondo de pantalla
 uk: Вигляд:

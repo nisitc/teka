@@ -51,7 +51,7 @@ pub(super) const HOTKEYS: &[(&str, &str)] = &[
     ("→ / ←", "Розгорнути / згорнути теку прямо в списку"),
     ("Esc", "Зняти виділення / очистити фільтр"),
     ("Літери", "Швидкий перехід за назвою"),
-    ("Перетягування", "Копіювати в іншу панель або теку (Shift — перемістити)"),
+    ("Перетягування", "Перемістити в іншу панель або теку (Ctrl — копіювати)"),
 ];
 
 /// Set a file as the wallpaper (a photo from an archive is first put into a temporary folder).
@@ -116,7 +116,7 @@ pub(super) fn setup_style(ctx: &egui::Context) {
     use egui::{FontFamily, FontId as F, TextStyle};
     let mut fonts = egui::FontDefinitions::default();
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    for (name, file) in [("segoe", "segoeui.ttf"), ("segoe-sym", "seguisym.ttf")] {
+    for (name, file) in [("segoe", "segoeui.ttf"), ("segoe-sym", "seguisym.ttf"), ("thai", "tahoma.ttf")] {
         if let Ok(b) = std::fs::read(format!("{windir}\\Fonts\\{file}")) {
             fonts.font_data.insert(name.into(), egui::FontData::from_owned(b).into());
         }
@@ -127,6 +127,11 @@ pub(super) fn setup_style(ctx: &egui::Context) {
     }
     if fonts.font_data.contains_key("segoe-sym") {
         prop.push("segoe-sym".into());
+    }
+    if fonts.font_data.contains_key("thai") {
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push("thai".into());
+        }
     }
     ctx.set_fonts(fonts);
 

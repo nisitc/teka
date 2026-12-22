@@ -1339,8 +1339,8 @@ uk: Швидкий перехід за назвою
 de: Schnellsprung nach Name
 uk: Перетягування
 de: Ziehen und Ablegen
-uk: Копіювати в іншу панель або теку (Shift — перемістити)
-de: In den anderen Bereich oder einen Ordner kopieren (Shift — verschieben)
+uk: Перемістити в іншу панель або теку (Ctrl — копіювати)
+de: In den anderen Bereich oder einen Ordner verschieben (Strg — kopieren)
 uk: Не вдалося змінити шпалери
 de: Hintergrundbild konnte nicht geändert werden
 uk: Вигляд:

@@ -1339,8 +1339,8 @@ uk: Швидкий перехід за назвою
 en: Quick jump by name
 uk: Перетягування
 en: Drag and drop
-uk: Копіювати в іншу панель або теку (Shift — перемістити)
-en: Copy to the other pane or a folder (Shift — move)
+uk: Перемістити в іншу панель або теку (Ctrl — копіювати)
+en: Move to the other pane or a folder (Ctrl — copy)
 uk: Не вдалося змінити шпалери
 en: Could not change the wallpaper
 uk: Вигляд:

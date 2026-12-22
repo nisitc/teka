@@ -68,9 +68,13 @@ pub fn apply(ctx: &egui::Context) {
                 .into_iter()
                 .map(|family| egui::epaint::text::InsertFontFamily { family, priority: egui::epaint::text::FontPriority::Lowest })
                 .collect();
-            // these fonts have a taller ascent: without a shift the characters stand higher than the Latin ones next
-            // to them
-            let data = egui::FontData::from_owned(b).tweak(egui::FontTweak { y_offset_factor: 0.22, ..Default::default() });
+            let data = egui::FontData::from_owned(b);
+            // The Chinese fallback already aligns with Latin file extensions.
+            let data = if k == HAN {
+                data
+            } else {
+                data.tweak(egui::FontTweak { y_offset_factor: 0.22, ..Default::default() })
+            };
             ctx.add_font(egui::epaint::text::FontInsert::new(name, data, families));
             break;
         }

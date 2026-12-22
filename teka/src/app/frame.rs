@@ -483,12 +483,12 @@ impl App {
     }
 
     /// What is being dragged — compact, next to the pointer: a “stack” of icons (thumbnails for photos) to the left
-    /// of and above the pointer, a counter and a mark of the action (“+” — copy, an arrow — move with Shift). No
+    /// of and above the pointer, a counter and a mark of the action (“+” — copy, an arrow — move). No
     /// text.
     pub(super) fn drag_tooltip(&mut self, ctx: &egui::Context) {
         let Some(pl) = DragAndDrop::payload::<DragFiles>(ctx) else { return };
         let Some(pos) = ctx.pointer_hover_pos() else { return };
-        let shift = ctx.input(|i| i.modifiers.shift);
+        let mv = ctx.input(|i| pl.move_on_drop(i.modifiers));
         let n = pl.paths.len();
         // up to the first three items: (texture, size)
         let mut pics: Vec<(egui::TextureId, egui::Vec2)> = Vec::new();
@@ -528,7 +528,7 @@ impl App {
         // the action — next to the pointer
         let c = r.right_bottom() - vec2(1.0, 1.0);
         painter.circle(c, 8.0, pal.accent, egui::Stroke::new(1.5, pal.list_bg));
-        painter.text(c, egui::Align2::CENTER_CENTER, if shift { "→" } else { "+" }, egui::FontId::proportional(12.0), crate::theme::on_accent());
+        painter.text(c, egui::Align2::CENTER_CENTER, if mv { "→" } else { "+" }, egui::FontId::proportional(12.0), crate::theme::on_accent());
     }
 
     /// Everything that belongs to one window: keys, menus, panes, dialogs, actions (0.28 — for the second window

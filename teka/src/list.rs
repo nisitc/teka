@@ -1361,7 +1361,7 @@ fn finish(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx, dir: &Path, ev: Ev
             // the right button works inside the same folder too (a copy, a shortcut), but not after a shaky click
             let moved = pl.right.zip(ctx.pointer_interact_pos()).is_some_and(|(a, b)| a.distance(b) > 16.0);
             if !pl.paths.contains(&target) && (pl.from != pi || ev.drop_dir.is_some() || moved) {
-                cx.actions.extend(pl.drop_into(&target, mods.shift));
+                cx.actions.extend(pl.drop_into(&target, pl.move_on_drop(mods)));
             }
         }
     }

@@ -341,6 +341,10 @@ pub struct DragFiles {
 }
 
 impl DragFiles {
+    pub fn move_on_drop(&self, modifiers: egui::Modifiers) -> bool {
+        if self.from == super::frame::EXTERNAL { modifiers.shift } else { !modifiers.ctrl }
+    }
+
     /// What dropping these files into `dest` does; `None` — nothing.
     pub fn drop_into(&self, dest: &Path, mv: bool) -> Option<Action> {
         let (paths, dest) = (self.paths.clone(), dest.to_path_buf());
