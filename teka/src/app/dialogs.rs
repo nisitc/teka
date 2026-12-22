@@ -173,6 +173,7 @@ impl App {
                 let big = |ui: &mut Ui, icon: &'static str, tone: crate::menuicons::Tone, title: &str, sub: String| -> bool {
                     let w = bw;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 50.0), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
                     let hov = resp.hovered();
                     ui.painter().rect(r, 6.0, if hov { pl.hover } else { pl.list_bg }, egui::Stroke::new(1.0, if hov { pl.accent } else { pl.line }), egui::StrokeKind::Inside);
                     if let Some(tx) = crate::menuicons::icon(ui.ctx(), icon, tone) {
@@ -305,8 +306,8 @@ impl App {
         let (mut close, mut submit) = (false, false);
         let title = match d {
             Dialog::Confirm { .. } => "",
-            Dialog::Rename { .. } => "Перейменувати",
-            Dialog::NewFolder { .. } => "Нова тека",
+            Dialog::Rename { .. } => crate::i18n::t("Перейменувати"),
+            Dialog::NewFolder { .. } => crate::i18n::t("Нова тека"),
             Dialog::NewFile { .. } => crate::i18n::t("Новий текстовий документ"),
             Dialog::Hotkeys => crate::i18n::t("Гарячі клавіші"),
             Dialog::About => crate::i18n::t("Про програму"),
@@ -335,6 +336,7 @@ impl App {
             Dialog::TabGroupName { .. } => crate::i18n::t("Зберегти групу вкладок"),
             Dialog::CollectionName { .. } => crate::i18n::t("Нова колекція"),
         };
+        let new_folder = matches!(d, Dialog::NewFolder { .. });
         let mut attr_out = None;
         let mut split_out = None;
         let mut net_out = None;
@@ -348,11 +350,11 @@ impl App {
             .show(ctx, |ui| match d {
                 Dialog::Confirm { .. } => {}
                 Dialog::Rename { text, first, path } | Dialog::NewFolder { text, first, dir: path } | Dialog::NewFile { text, first, dir: path } => {
-                    ui.label(if path.is_dir() && path.exists() && title == "Нова тека" { crate::i18n::t("Назва нової теки:") } else { crate::i18n::t("Нова назва:") });
+                    ui.label(if new_folder { crate::i18n::t("Назва нової теки:") } else { crate::i18n::t("Нова назва:") });
                     let out = TextEdit::singleline(text).desired_width(380.0).show(ui);
                     if *first {
                         out.response.request_focus();
-                        let stem = if title != "Нова тека" && !path.is_dir() {
+                        let stem = if !new_folder && !path.is_dir() {
                             text.rfind('.').filter(|&i| i > 0).map(|i| text[..i].chars().count())
                         } else {
                             None
@@ -868,12 +870,12 @@ impl App {
                                     continue;
                                 }
                                 ui.label(RichText::new(crate::keys::display(b)).strong());
-                                ui.label(*label);
+                                ui.label(crate::i18n::t(label));
                                 ui.end_row();
                             }
                             for (k, v) in HOTKEYS {
-                                ui.label(RichText::new(*k).strong());
-                                ui.label(*v);
+                                ui.label(RichText::new(crate::i18n::t(k)).strong());
+                                ui.label(crate::i18n::t(v));
                                 ui.end_row();
                             }
                         });
@@ -885,7 +887,7 @@ impl App {
                     }
                 }
                 Dialog::About => {
-                    ui.heading(if crate::i18n::is_uk() { "Тека 0.51.1" } else { "Teka 0.51.1" });
+                    ui.heading(if crate::i18n::is_uk() { "Тека 0.52" } else { "Teka 0.52" });
                     ui.label(RichText::new(if crate::install::is_installed() { crate::i18n::t("Встановлена версія") } else { crate::i18n::t("Портативна версія") }).color(dim()));
                     ui.label(crate::i18n::t("Двопанельний файловий менеджер українською."));
                     ui.label(crate::i18n::t("Написано на Rust (egui). Копіювання, переміщення й видалення —"));

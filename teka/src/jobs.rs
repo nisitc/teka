@@ -47,7 +47,8 @@ impl Undo {
                     }
                 }
                 for (dir, files) in groups {
-                    win::file_op(FileOp::Move, &files, Some(&dir))?;
+                    // by Teka itself: Windows would open its own window and its own questions
+                    crate::copier::run(files, dir, true)?;
                 }
                 Ok(())
             }
@@ -152,7 +153,7 @@ pub fn append_csv(path: &std::path::Path, lines: &[String]) -> std::io::Result<(
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     if new {
         f.write_all("\u{feff}".as_bytes())?;
-        writeln!(f, "{CSV_HEADER}")?;
+        writeln!(f, "{}", crate::i18n::t(CSV_HEADER))?;
     }
     for l in lines {
         writeln!(f, "{l}")?;

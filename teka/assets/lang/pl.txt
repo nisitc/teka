@@ -2949,8 +2949,6 @@ uk: Збільшує текст, кнопки й значки разом. Роз
 pl: Powiększa tekst, przyciski i ikony jednocześnie. Rozmiar tekstu tylko na liście plików — Ctrl+kółko nad Szczegółami.
 uk: Мова інтерфейсу
 pl: Język interfejsu
-uk: Мова меню, кнопок і повідомлень. Змінюється одразу після «Застосувати». Переклад ще неповний: частина вікон поки українською.
-pl: Język menu, przycisków i komunikatów. Zmienia się zaraz po „Zastosuj”. Tłumaczenie nie jest jeszcze pełne: niektóre okna są jeszcze po ukraińsku.
 uk: Режим прапорців (галочка біля кожного файлу)
 pl: Tryb pól wyboru (pole wyboru obok każdego pliku)
 uk: Підказки при наведенні на файл (тип, розмір, дати, мініатюра фото)
@@ -4663,15 +4661,322 @@ pl: Asystenci AI (MCP)
 
 uk: Дозволити помічникам бачити, що відкрито, і шукати файли
 pl: Pozwól asystentom widzieć, co jest otwarte, i szukać plików
-
-uk: Лише читання: відкриті й вибрані файли, вміст тек (назви, розміри, дати) і пошук. Змінити файли чи прочитати їхній вміст помічник через «Теку» не може, але може шукати файли за текстом у них.
-pl: Tylko odczyt: otwarte i zaznaczone pliki, zawartość folderów (nazwy, rozmiary, daty) i wyszukiwanie. Przez Tekę asystent nie może zmieniać plików ani czytać ich treści, ale może szukać plików według zawartego w nich tekstu.
-
 uk: Назви файлів і тек з усіх дисків потраплять до помічника, а отже й до сервісу, на якому він працює. Сама «Тека» нічого в мережу не надсилає.
 pl: Nazwy plików i folderów ze wszystkich dysków mogą trafić do asystenta, a więc i do usługi, na której działa. Sama Teka niczego nie wysyła do sieci.
 
 uk: Скопіювати налаштування для помічника
 pl: Skopiuj ustawienia dla asystenta
+uk: Видалити з сервера {what}?\nЦе не можна відмінити.
+pl: Usunąć {what} z serwera?\nTego nie można cofnąć.
 
-uk: Обидва дозволи типово вимкнено. Зміни на цій сторінці діють після «Застосувати».
-pl: Oba uprawnienia są domyślnie wyłączone. Zmiany na tej stronie działają po „Zastosuj”.
+uk: підрахунок…
+pl: liczenie…
+
+uk: Не можна скопіювати «{}» саму в себе
+pl: Nie można skopiować „{}” do niego samego
+
+uk: {} … і ще {} помилок
+pl: {} … i jeszcze błędów: {}
+
+uk: файл обрізаний
+pl: plik jest niekompletny
+
+uk: не PSD
+pl: to nie jest plik PSD
+
+uk: PSD: невідома версія {ver}
+pl: PSD: nieznana wersja {ver}
+
+uk: PSD: неправильний розмір
+pl: PSD: nieprawidłowy rozmiar
+
+uk: PSD: глибина {depth} біт не підтримується
+pl: PSD: głębia {depth} bitów nie jest obsługiwana
+
+uk: PSD: колірний режим {m} не підтримується
+pl: PSD: tryb kolorów {m} nie jest obsługiwany
+
+uk: PSD: стиснення {c} (ZIP) не підтримується
+pl: PSD: kompresja {c} (ZIP) nie jest obsługiwana
+
+uk: TGA: файл обрізаний
+pl: TGA: plik jest niekompletny
+
+uk: TGA: тип {kind} не підтримується
+pl: TGA: typ {kind} nie jest obsługiwany
+
+uk: TGA: неправильний заголовок
+pl: TGA: nieprawidłowy nagłówek
+
+uk: не вдалося запустити «{prog}»: {e}
+pl: nie udało się uruchomić „{prog}”: {e}
+
+uk: «{prog}»: перевищено 30 с
+pl: „{prog}”: przekroczono 30 s
+
+uk: «{prog}» не створив зображення
+pl: „{prog}” nie utworzył obrazu
+
+uk: Неправильне число «{t}»
+pl: Nieprawidłowa liczba „{t}”
+
+uk: Рядок не закрито лапками
+pl: Brak zamykającego cudzysłowu
+
+uk: Незрозумілий символ «{ch}»
+pl: Nieznany znak „{ch}”
+
+uk: Бракує «)»
+pl: Brak „)”
+
+uk: Невідома функція «{w}»
+pl: Nieznana funkcja „{w}”
+
+uk: Бракує «)» після аргументів «{w}»
+pl: Brak „)” po argumentach „{w}”
+
+uk: «{w}» потребує аргументів: {n}
+pl: „{w}” wymaga argumentów: {n}
+
+uk: Неправильний regex: {}
+pl: Nieprawidłowy regex: {}
+
+uk: Невідоме слово «{w}»
+pl: Nieznane słowo „{w}”
+
+uk: Неочікуване «{}»
+pl: Nieoczekiwane „{}”
+
+uk: Вираз обірвано
+pl: Wyrażenie jest niedokończone
+
+uk: Порожній вираз
+pl: Puste wyrażenie
+
+uk: Зайве «{}»
+pl: Zbędne „{}”
+
+uk: Стовпець {}
+pl: Kolumna {}
+
+uk: (вилучений стовпець)
+pl: (usunięta kolumna)
+
+uk: Розмір, МБ
+pl: Rozmiar, MB
+
+uk: Число з назви
+pl: Liczba z nazwy
+
+uk: Рік зміни
+pl: Rok modyfikacji
+
+uk: Днів від зміни
+pl: Dni od modyfikacji
+
+uk: Велике/мале
+pl: Duży/mały
+
+uk: великий
+pl: duży
+
+uk: середній
+pl: średni
+
+uk: малий
+pl: mały
+
+uk: так
+pl: tak
+
+uk: Довжина назви
+pl: Długość nazwy
+
+uk: не вдалося прочитати {path}: {e}
+pl: nie udało się odczytać {path}: {e}
+
+uk: перевищено 10 с
+pl: przekroczono 10 s
+
+uk: read_text: файл більший за 8 МБ
+pl: read_text: plik jest większy niż 8 MB
+
+uk: Тека — сценарій
+pl: Teka — skrypt
+
+uk: command: невідома команда «{id}»
+pl: command: nieznane polecenie „{id}”
+
+uk: Рядок {}: «@{cmd}» потребує аргументу
+pl: Wiersz {}: „@{cmd}” wymaga argumentu
+
+uk: Рядок {}: @pane left / right / other
+pl: Wiersz {}: @pane left / right / other
+
+uk: Рядок {}: @set ім'я = значення
+pl: Wiersz {}: @set nazwa = wartość
+
+uk: Рядок {}: @else без @if
+pl: Wiersz {}: @else bez @if
+
+uk: Рядок {}: @endif без @if
+pl: Wiersz {}: @endif bez @if
+
+uk: Рядок {}: вкладені @foreach не підтримуються
+pl: Wiersz {}: zagnieżdżone @foreach nie są obsługiwane
+
+uk: Рядок {}: @next без @foreach
+pl: Wiersz {}: @next bez @foreach
+
+uk: Рядок {}: {e}
+pl: Wiersz {}: {e}
+
+uk: Рядок {}: невідома команда «@{other}»
+pl: Wiersz {}: nieznane polecenie „@{other}”
+
+uk: Сценарій порожній
+pl: Skrypt jest pusty
+
+uk: Не закрито @if (немає @endif)
+pl: Niezamknięte @if (brak @endif)
+
+uk: Не закрито @foreach (немає @next)
+pl: Niezamknięte @foreach (brak @next)
+
+uk: Перший рядок — #rhai (або шлях до файлу .rhai).\nДані: dir(), other(), event() — \"button\"/\"start\"/\"enter\"/\"select\"/\"op\"/\"tab\"/\"new\", event_data() — подробиці (\"op\": title, ok, error, secs; \"select\": count; \"tab\": index, count, pane; \"new\": dir, files), selected() — шляхи виділених, files() — мапи name/path/ext/size/is_dir/modified/created; info(шлях), list(тека), exists, is_dir, read_text, file_name, stem, ext, parent, join(a, b), env(\"ім'я\"), now(), calc(\"вираз стовпця\", шлях), confirm(\"питання?\"), print(…) — у рядок стану.\nДії (виконуються після сценарію, через журнал): go, new_tab, left/right/other_pane, select(шлях або масив), select_pattern, select_all, clear_selection, filter, copy(шляхи, тека), move_to(шляхи, тека), rename(шлях, нова назва), recycle(шляхи), mkdir(шлях), run(програма, аргументи), command(\"id команди\"), status(текст).
+pl: Pierwszy wiersz — #rhai (lub ścieżka do pliku .rhai).\nDane: dir(), other(), event() — \"button\"/\"start\"/\"enter\"/\"select\"/\"op\"/\"tab\"/\"new\", event_data() — szczegóły (\"op\": title, ok, error, secs; \"select\": count; \"tab\": index, count, pane; \"new\": dir, files), selected() — ścieżki zaznaczonych elementów, files() — mapy name/path/ext/size/is_dir/modified/created; info(ścieżka), list(folder), exists, is_dir, read_text, file_name, stem, ext, parent, join(a, b), env(\"nazwa\"), now(), calc(\"wyrażenie kolumny\", ścieżka), confirm(\"pytanie?\"), print(…) — na pasek stanu.\nAkcje (wykonywane po skrypcie, przez dziennik): go, new_tab, left/right/other_pane, select(ścieżka lub tablica), select_pattern, select_all, clear_selection, filter, copy(ścieżki, folder), move_to(ścieżki, folder), rename(ścieżka, nowa nazwa), recycle(ścieżki), mkdir(ścieżka), run(program, argumenty), command(\"id polecenia\"), status(tekst).
+
+uk: зайві фігурні дужки { }
+pl: zbędne nawiasy klamrowe { }
+
+uk: мають лишитися {list}
+pl: musi pozostać {list}
+
+uk: Збережіть файл у кодуванні UTF-8
+pl: Zapisz plik w kodowaniu UTF-8
+
+uk: Файл завеликий для перекладу
+pl: Plik jest za duży jak na tłumaczenie
+
+uk: Код мови — дві-три малі латинські літери, напр. it або pt-BR
+pl: Kod języka to dwie lub trzy małe litery łacińskie, np. it lub pt-BR
+
+uk: Файл для цієї мови вже є
+pl: Plik dla tego języka już istnieje
+
+uk: Свій переклад
+pl: Własne tłumaczenie
+
+uk: Додайте свою мову або виправте готову: «Тека» створить текстовий файл, де поруч стоять оригінал, англійський текст і місце для перекладу. Перекладати можна частинами, решта буде англійською. Після збереження файла зміни видно одразу.
+pl: Dodaj swój język lub popraw wbudowany: Teka utworzy plik tekstowy z oryginałem, tekstem angielskim i miejscem na tłumaczenie. Można tłumaczyć po trochu, reszta będzie po angielsku. Zmiany widać od razu po zapisaniu pliku.
+
+uk: Виберіть мову…
+pl: Wybierz język…
+
+uk: Інша мова…
+pl: Inny język…
+
+uk: Виправити готову:
+pl: Popraw wbudowany:
+
+uk: код, напр. it
+pl: kod, np. it
+
+uk: назва мови
+pl: nazwa języka
+
+uk: Створити файл
+pl: Utwórz plik
+
+uk: перекладено {done} з {total}
+pl: przetłumaczono {done} z {total}
+
+uk: Відкрити файл
+pl: Otwórz plik
+
+uk: Показати теку
+pl: Pokaż folder
+
+uk: Доповнити новими рядками
+pl: Dodaj nowe wiersze
+
+uk: У цій версії «Теки» є нові тексти: {n}. Ваш переклад збережеться, попередній файл лишиться поруч (.bak).
+pl: Ta wersja Teki ma nowe teksty: {n}. Twoje tłumaczenie zostanie zachowane, a poprzedni plik pozostanie obok (.bak).
+
+uk: рядок {n}: {e}
+pl: wiersz {n}: {e}
+
+uk: …і ще {n}. Ці рядки показуються англійською.
+pl: …i jeszcze {n}. Te wiersze są wyświetlane po angielsku.
+
+uk: Готовим файлом можна поділитися: інша людина кладе його в теку lang поруч із налаштуваннями «Теки» й вибирає мову тут. Беріть чужі файли лише в тих, кому довіряєте: неправильний підпис на кнопці теж може нашкодити.
+pl: Gotowym plikiem można się podzielić: druga osoba umieszcza go w folderze lang obok ustawień Teki i wybiera język tutaj. Bierz pliki tylko od zaufanych osób: błędny napis na przycisku też może zaszkodzić.
+
+uk: Мова меню, кнопок і повідомлень. Змінюється одразу після «Застосувати».
+pl: Język menu, przycisków i komunikatów. Zmienia się od razu po „Zastosuj”.
+
+uk: Помічник просить дозволу
+pl: Asystent prosi o zgodę
+
+uk: Створити теку
+pl: Utwórz folder
+
+uk: Копіювати: {n}
+pl: Kopiuj: {n}
+
+uk: Перемістити: {n}
+pl: Przenieś: {n}
+
+uk: Перемістити в Кошик: {n}
+pl: Przenieś do Kosza: {n}
+
+uk: Запит від: {who}
+pl: Żądanie od: {who}
+
+uk: Дозволяйте, лише якщо ви самі про це просили. Без відповіді запит буде відхилено.
+pl: Zezwól tylko, jeśli to Ty o to prosisz. Bez odpowiedzi żądanie zostanie odrzucone.
+
+uk: Чекають ще запити: {n}
+pl: Kolejne oczekujące żądania: {n}
+
+uk: Відхилити
+pl: Odrzuć
+
+uk: Дозволити
+pl: Zezwól
+
+uk: Помічник: нова тека «{}»
+pl: Asystent: nowy folder „{}”
+
+uk: Помічник: перейменування «{}» → «{n}»
+pl: Asystent: zmiana nazwy „{}” → „{n}”
+
+uk: Помічник: копіювання {} → «{}»
+pl: Asystent: kopiowanie {} → „{}”
+
+uk: Помічник: переміщення {} → «{}»
+pl: Asystent: przenoszenie {} → „{}”
+
+uk: Помічник: у Кошик {}
+pl: Asystent: do Kosza {}
+
+uk: Дозволити помічникам змінювати файли
+pl: Pozwól asystentom zmieniać pliki
+
+uk: Створювати теки, перейменовувати, копіювати, переміщати й викидати в Кошик. Замінити наявний файл чи видалити назавжди помічник не може; теки Windows, програм і файли самої «Теки» для нього закриті. Усе записується в журнал операцій.
+pl: Tworzyć foldery, zmieniać nazwy, kopiować, przenosić i wyrzucać do Kosza. Asystent nie może zastąpić istniejącego pliku ani usunąć niczego trwale; foldery systemu Windows i programów oraz pliki samej Teki są dla niego zamknięte. Wszystko jest zapisywane w dzienniku operacji.
+
+uk: Питати мене перед кожною зміною
+pl: Pytaj mnie przed każdą zmianą
+
+uk: Помічник змінюватиме файли без запитань. Його можуть збити з пантелику назви файлів і чужі тексти — вимикайте, лише якщо довіряєте йому повністю.
+pl: Asystent będzie zmieniać pliki bez pytania. Nazwy plików i cudze teksty mogą go zmylić — wyłącz tylko, jeśli w pełni mu ufasz.
+
+uk: Усі дозволи типово вимкнено. Зміни на цій сторінці діють після «Застосувати»; якщо помічник уже під'єднаний, під'єднайте його знову.
+pl: Wszystkie uprawnienia są domyślnie wyłączone. Zmiany na tej stronie działają po „Zastosuj”; jeśli asystent jest już połączony, połącz go ponownie.
+
+uk: Цей дозвіл — лише на читання: відкриті й вибрані файли, вміст тек (назви, розміри, дати) і пошук. Прочитати вміст файлів помічник через «Теку» не може, але може шукати файли за текстом у них.
+pl: To uprawnienie dotyczy tylko odczytu: otwarte i zaznaczone pliki, zawartość folderów (nazwy, rozmiary, daty) i wyszukiwanie. Przez Tekę asystent nie może czytać treści plików, ale może szukać plików według zawartego w nich tekstu.
+
+uk: Кошик не прийняв: {n}. Назавжди нічого не видалено.
+pl: Kosz nie przyjął: {n}. Nic nie zostało trwale usunięte.

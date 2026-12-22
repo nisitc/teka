@@ -436,7 +436,7 @@ impl DupWin {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         let mut err: Option<String> = None;
-        egui::Window::new(crate::i18n::t("Пошук дублікатів")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        egui::Window::new(crate::i18n::t("Пошук дублікатів")).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.set_width(980.0);
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::t("Де шукати:"));
@@ -451,10 +451,10 @@ impl DupWin {
                 ui.radio_value(&mut self.opts.method, Method::NameSize, crate::i18n::t("назвою й розміром"));
                 ui.radio_value(&mut self.opts.method, Method::Name, crate::i18n::t("назвою"));
                 if self.opts.method == Method::Content {
-                    let cur = PRECISIONS.iter().find(|p| p.0 == self.opts.precision_mb).map_or(crate::i18n::t("увесь файл"), |p| p.1);
+                    let cur = PRECISIONS.iter().find(|p| p.0 == self.opts.precision_mb).map_or(crate::i18n::t("увесь файл"), |p| crate::i18n::t(p.1));
                     egui::ComboBox::from_id_salt("dup-prec").selected_text(cur).show_ui(ui, |ui| {
                         for (v, n) in PRECISIONS {
-                            ui.selectable_value(&mut self.opts.precision_mb, v, n);
+                            ui.selectable_value(&mut self.opts.precision_mb, v, crate::i18n::t(n));
                         }
                     })
                     .response

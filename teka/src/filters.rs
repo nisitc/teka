@@ -110,7 +110,7 @@ const ATTRS: [(u32, &str); 6] = [(0x2, "Прихований"), (0x1, "Лише 
 fn field_name(f: Field) -> String {
     match f {
         Field::Prop(i) => crate::columns::prop_title(i as usize).to_string(),
-        f => FIELDS.iter().find(|x| x.0 == f).map_or(String::new(), |x| x.1.to_string()),
+        f => FIELDS.iter().find(|x| x.0 == f).map_or(String::new(), |x| crate::i18n::t(x.1).to_string()),
     }
 }
 
@@ -288,7 +288,12 @@ impl Node {
         match self {
             Node::Cond(c) => {
                 let op = ops_for(c.field).iter().find(|o| o.0 == c.op).map_or("", |o| crate::i18n::t(o.1));
-                let v = if c.op == Op::Between { format!("{}…{}", c.a, c.b) } else { c.a.clone() };
+                let v = match c.field {
+                    _ if c.op == Op::Between => format!("{}…{}", c.a, c.b),
+                    // chosen from a list: kept as the Ukrainian name, shown translated
+                    Field::Attr | Field::Label | Field::Status => crate::i18n::t(&c.a).to_string(),
+                    _ => c.a.clone(),
+                };
                 format!("{} {op} {v}", field_name(c.field)).trim().to_string()
             }
             Node::Group { any, not, items } => {
@@ -467,7 +472,7 @@ fn cond_ui(ui: &mut Ui, c: &mut Cond, changed: &mut bool) -> bool {
         // field
         egui::ComboBox::from_id_salt("field").width(120.0).selected_text(field_name(c.field)).show_ui(ui, |ui| {
             for (f, n) in FIELDS {
-                if ui.selectable_label(c.field == f, n).clicked() && c.field != f {
+                if ui.selectable_label(c.field == f, crate::i18n::t(n)).clicked() && c.field != f {
                     c.field = f;
                     c.op = ops_for(f)[0].0;
                     c.a.clear();
@@ -520,9 +525,9 @@ fn cond_ui(ui: &mut Ui, c: &mut Cond, changed: &mut bool) -> bool {
         match c.op {
             Op::IsFile | Op::IsDir | Op::AnyLabel | Op::NoLabel => {}
             Op::Has | Op::HasNot => {
-                egui::ComboBox::from_id_salt("attr").selected_text(if c.a.is_empty() { crate::i18n::t("виберіть…") } else { c.a.as_str() }).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("attr").selected_text(if c.a.is_empty() { crate::i18n::t("виберіть…") } else { crate::i18n::t(c.a.as_str()) }).show_ui(ui, |ui| {
                     for (_, n) in ATTRS {
-                        if ui.selectable_label(c.a == n, n).clicked() {
+                        if ui.selectable_label(c.a == n, crate::i18n::t(n)).clicked() {
                             c.a = n.to_string();
                             *changed = true;
                         }
@@ -595,7 +600,7 @@ impl FilterWin {
     pub fn ui(&mut self, ctx: &egui::Context) -> Option<FilterOut> {
         let mut out = None;
         let mut open = true;
-        egui::Window::new(crate::i18n::t("Бібліотека фільтрів")).open(&mut open).resizable(false).show(ctx, |ui| {
+        egui::Window::new(crate::i18n::t("Бібліотека фільтрів")).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).open(&mut open).resizable(false).show(ctx, |ui| {
             // fixed height of the working part: otherwise the vertical separator stretches the window and hides the
             // buttons
             ui.allocate_ui_with_layout(egui::vec2(760.0, 380.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {

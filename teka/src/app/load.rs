@@ -23,6 +23,7 @@ impl App {
 
     /// Requests of other programs (`remote.rs`). Called from `logic`: a hidden window answers too.
     pub(super) fn poll_remote(&mut self, ctx: &egui::Context) {
+        self.expire_asks(ctx);
         for r in crate::remote::take_requests() {
             #[cfg(debug_assertions)]
             if r.body["cmd"] == "test-command" {
@@ -30,6 +31,12 @@ impl App {
                 let _ = r.reply.send(if a.is_some() { serde_json::json!({"ok": true}) } else { serde_json::json!({"error": "no such command"}) });
                 self.actions.extend(a);
                 ctx.request_repaint();
+                continue;
+            }
+            if r.body["cmd"] == "change" {
+                if let Some(c) = r.change {
+                    self.remote_change(c, r.body["who"].as_str().unwrap_or("").chars().take(40).collect(), r.reply, ctx);
+                }
                 continue;
             }
             let answer = if r.body["cmd"] == "open" { self.remote_open(&r.body, ctx) } else { self.remote_state() };
@@ -460,7 +467,7 @@ impl App {
                     }
                 }
                 tab.manual = tab.loc.dir().and_then(|d| self.manual_orders.get(&d.to_string_lossy().to_lowercase())).cloned().unwrap_or_default();
-                crate::crashlog::doing(format!("читання: {}", tab.loc.title()));
+                crate::crashlog::doing(format!("reading: {}", tab.loc.title()));
                 tab.load(hidden, &mut self.types);
                 // global filters: these patterns are never shown
                 let pats: Vec<String> = self.nav.hide_patterns.split(';').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect();
