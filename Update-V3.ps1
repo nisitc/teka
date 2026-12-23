@@ -26,6 +26,52 @@ function Run-Checked($Program, [string[]] $Arguments) {
     }
 }
 
+function Invoke-CargoStage([string] $Action, [string] $Label) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    Write-Host "[$Label] Starting at $(Get-Date -Format HH:mm:ss)"
+    $arguments = @('run', $toolchain, 'cargo', $Action, '--manifest-path', ('"{0}"' -f $manifest))
+    $arguments += @('--locked', '--release')
+    $process = Start-Process -FilePath 'rustup.exe' -ArgumentList $arguments -NoNewWindow -PassThru
+    $previous = @{}
+    $null = $process.Handle
+    try {
+        while (!$process.WaitForExit(10000)) {
+            # Count only this rustup process and its descendants, including rustc and the test runner.
+            $activity = 'CPU data unavailable'
+            try {
+                $children = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,KernelModeTime,UserModeTime |
+                    Group-Object ParentProcessId -AsHashTable -AsString
+                $pending = [Collections.Generic.Queue[int]]::new()
+                $pending.Enqueue($process.Id)
+                $current = @{}
+                $seconds = 0.0
+                $names = while ($pending.Count) {
+                    $parent = $pending.Dequeue()
+                    foreach ($child in $children["$parent"]) {
+                        if ($current.ContainsKey($child.ProcessId)) { continue }
+                        $pending.Enqueue($child.ProcessId)
+                        $cpu = ($child.KernelModeTime + $child.UserModeTime) / 1e7
+                        $current[$child.ProcessId] = $cpu
+                        $seconds += [Math]::Max(0.0, $cpu - $previous[$child.ProcessId])
+                        $child.Name
+                    }
+                }
+                $previous = $current
+                $workers = ($names | Sort-Object -Unique) -join ', '
+                $activity = 'CPU +{0:N2}s  {1}' -f $seconds, $workers
+            } catch {
+                # Monitoring is optional on hosts without CIM.
+            }
+            Write-Host ("[$Label] Elapsed {0:hh\:mm\:ss}  {1}" -f $timer.Elapsed, $activity)
+        }
+        if ($process.ExitCode -ne 0) { throw "cargo $Action failed (exit $($process.ExitCode))." }
+    } finally {
+        Write-Host ("[$Label] Time used {0:hh\:mm\:ss}" -f $timer.Elapsed)
+        $process.Dispose()
+    }
+}
+
+$total = [Diagnostics.Stopwatch]::StartNew()
 $step = 'Start update'
 $logPath = Join-Path $env:LOCALAPPDATA 'Teka-V3-update.log'
 $transcribing = $false
@@ -82,10 +128,12 @@ try {
     Write-Host "$step. The first build of a new version can take several minutes."
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'teka\target'
     $manifest = Join-Path $PSScriptRoot 'teka\Cargo.toml'
-    Run-Checked rustup @('run', $toolchain, 'cargo', 'build', '--manifest-path', $manifest, '--locked', '--release')
+    $env:CARGO_TERM_PROGRESS_WHEN = 'always'
+    $env:CARGO_TERM_PROGRESS_WIDTH = '80'
+    Invoke-CargoStage build '1/2 Build'
     $step = 'Run release tests'
     Write-Host "$step. Compiling the test executable can take several more minutes."
-    Run-Checked rustup @('run', $toolchain, 'cargo', 'test', '--manifest-path', $manifest, '--locked', '--release')
+    Invoke-CargoStage test '2/2 Test'
 
     $step = 'Replace Teka-Thai-v3.exe'
     $exe = Join-Path $PSScriptRoot 'Teka-Thai-v3.exe'
@@ -118,5 +166,6 @@ try {
     Write-Host "Stopped during ${step}: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 } finally {
+    Write-Host ('Total update time {0:hh\:mm\:ss}' -f $total.Elapsed)
     if ($transcribing) { Stop-Transcript | Out-Null }
 }
