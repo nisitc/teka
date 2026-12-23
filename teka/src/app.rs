@@ -87,6 +87,8 @@ pub struct App {
     tree: Tree,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
+    /// What is wrong with the input of the open dialog.
+    dialog_err: Option<String>,
     status: Option<(String, Instant)>,
     jobs: Jobs,
     labels: std::collections::HashMap<String, u8>,
@@ -438,6 +440,11 @@ impl eframe::App for App {
         let ctx = &root.ctx().clone();
         // an in-process preview handler may have changed the thread's DPI mode — restore it
         win::keep_dpi();
+        // panels open by egui's own time: the same as the one of folders (until 0.52.1 the setting did not reach them)
+        let time = if self.nav.animations { self.nav.anim_ms as f32 / 1000.0 } else { egui::Style::default().animation_time };
+        if (ctx.global_style().animation_time - time).abs() > 0.001 {
+            ctx.all_styles_mut(|s| s.animation_time = time);
+        }
         // at the end of the frame (and on an early return) — open the links of this frame ourselves
         let _links = OpenLinks(ctx.clone());
         #[cfg(debug_assertions)]
@@ -445,6 +452,12 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         let _steps = FrameSteps::new();
         if win::take_drives_changed() {
+            // tabs that could not be read because their drive was missing
+            for t in crate::app::wins::all_panes!(self).flat_map(|p| p.tabs.iter_mut()) {
+                if t.error.is_some() && matches!(&t.loc, Loc::Dir(d) if !win::is_net_path(d) && !win::drive_absent(d)) {
+                    t.loaded = false;
+                }
+            }
             self.drives = win::drives_known();
             // the computer is on the network again — open the folders that could not be read
             for t in crate::app::wins::all_panes!(self).flat_map(|p| p.tabs.iter_mut()) {

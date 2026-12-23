@@ -25,14 +25,29 @@ fn dir_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context) -> Opt
 
 /// Watching folders in a thread of its own: `watch` and `unwatch` wait for the network or the drive to answer.
 /// Network and local folders are in different threads, so that an unavailable server does not hold up the local
-/// ones. The whole set of needed folders is sent into the channel.
-fn net_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context) -> std::sync::mpsc::Sender<HashSet<PathBuf>> {
+/// ones. The whole set of needed folders is sent into the channel. `again` — try a folder that could not be watched every
+/// 10 s: a drive may not be ready when Teka starts with Windows. Not for the network (repeated tries can lock an account).
+fn net_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context, again: bool) -> std::sync::mpsc::Sender<HashSet<PathBuf>> {
     use notify::Watcher;
     let (tx, rx) = std::sync::mpsc::channel::<HashSet<PathBuf>>();
     let _ = std::thread::Builder::new().name("net-watch".into()).spawn(move || {
         let mut watcher = None;
         let mut cur: HashSet<PathBuf> = HashSet::new();
-        while let Ok(mut want) = rx.recv() {
+        let mut last: HashSet<PathBuf> = HashSet::new();
+        loop {
+            let missing = again && last.iter().any(|d| !cur.contains(d));
+            let mut want = if missing {
+                match rx.recv_timeout(Duration::from_secs(10)) {
+                    Ok(w) => w,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => last.clone(),
+                    Err(_) => return,
+                }
+            } else {
+                match rx.recv() {
+                    Ok(w) => w,
+                    Err(_) => return,
+                }
+            };
             while let Ok(newer) = rx.try_recv() {
                 want = newer;
             }
@@ -44,11 +59,18 @@ fn net_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context) -> std
                 let _ = w.unwatch(d);
             }
             cur.retain(|d| want.contains(d));
-            for d in want {
-                if !cur.contains(&d) && w.watch(&d, notify::RecursiveMode::NonRecursive).is_ok() {
-                    cur.insert(d);
+            for d in &want {
+                if !cur.contains(d) && w.watch(d, notify::RecursiveMode::NonRecursive).is_ok() {
+                    // changed between the reading and the start of the watch, or watched only now: read it once more
+                    let late = missing && last.contains(d);
+                    if late || std::fs::metadata(d).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(3))) {
+                        changed.lock().unwrap().insert(d.clone());
+                        ctx.request_repaint_after(Duration::from_millis(50));
+                    }
+                    cur.insert(d.clone());
                 }
             }
+            last = want;
         }
     });
     tx
@@ -138,8 +160,8 @@ impl App {
 
         let changed: Arc<Mutex<HashSet<PathBuf>>> = Arc::default();
         crate::trace::step("known folders, tabs");
-        let disk_watch = net_watcher(changed.clone(), cc.egui_ctx.clone());
-        let net_watch = net_watcher(changed.clone(), cc.egui_ctx.clone());
+        let disk_watch = net_watcher(changed.clone(), cc.egui_ctx.clone(), true);
+        let net_watch = net_watcher(changed.clone(), cc.egui_ctx.clone(), false);
 
         crate::trace::step("folder watchers");
         App {
@@ -156,6 +178,7 @@ impl App {
             tree: Tree::default(),
             actions: Vec::new(),
             dialog: None,
+            dialog_err: None,
             status: None,
             jobs: Jobs::new(cc.egui_ctx.clone()),
             labels: cfg.labels.clone(),
@@ -409,6 +432,24 @@ impl App {
 
     /// “Done” in the first-run window.
     pub(super) fn finish_welcome(&mut self, ctx: &egui::Context, w: crate::background::Welcome) {
+        // a copy for tests must not touch the real autostart and Explorer replacement
+        #[cfg(debug_assertions)]
+        let real = !crate::testapi::enabled();
+        #[cfg(not(debug_assertions))]
+        let real = true;
+        if real {
+            self.welcome_windows(ctx, &w);
+        }
+        self.image_viewer = w.image_viewer;
+        let restart = w.gdi_output && !crate::present::enabled();
+        self.nav.gdi_output |= w.gdi_output;
+        self.save_config();
+        if restart {
+            crate::system::restart();
+        }
+    }
+
+    fn welcome_windows(&mut self, ctx: &egui::Context, w: &crate::background::Welcome) {
         if w.explorer != crate::system::explorer_replaced() {
             if let Err(e) = crate::system::set_explorer_replacement(w.explorer) {
                 self.status(e);
@@ -420,14 +461,12 @@ impl App {
             }
         }
         self.wine = if w.explorer { crate::background::WinEHook::start(ctx.clone()).ok() } else { None };
-        self.image_viewer = w.image_viewer;
         self.nav.autostart = w.autostart;
         self.nav.background = w.autostart;
         self.nav.desktop_dbl = w.desktop_dbl;
         if let Err(e) = self.apply_background(ctx, w.autostart, w.autostart, w.desktop_dbl, None) {
             self.status(e);
         }
-        self.save_config();
     }
 
     pub(super) fn save_config(&self) {

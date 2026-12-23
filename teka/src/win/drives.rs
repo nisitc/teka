@@ -79,6 +79,11 @@ pub(super) struct DriveData {
 
 /// Free space (for the user) on the volume of `path` (a folder; a network path is fine too).
 pub fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    // “not enough space” without filling a disk: the file holds the number of bytes
+    #[cfg(debug_assertions)]
+    if let Some(n) = std::env::var_os("TEKA_TEST_FREE").filter(|_| crate::testapi::enabled()).and_then(|f| std::fs::read_to_string(f).ok()?.trim().parse().ok()) {
+        return Some(n);
+    }
     let w = wide(path);
     let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
     (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } != 0).then_some(avail)
@@ -125,6 +130,17 @@ pub(super) static NET_WAKER: std::sync::OnceLock<eframe::egui::Context> = std::s
 
 pub fn set_drives_waker(ctx: eframe::egui::Context) {
     let _ = NET_WAKER.set(ctx);
+}
+
+/// Whether the path is on a drive letter that is not there now (a stick taken out, a drive not ready yet). Reads only the
+/// mask of the letters.
+pub fn drive_absent(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    let mut c = s.chars();
+    match (c.next().map(|l| l.to_ascii_uppercase()), c.next()) {
+        (Some(l @ 'A'..='Z'), Some(':')) => (unsafe { GetLogicalDrives() }) & (1 << (l as u32 - 'A' as u32)) == 0,
+        _ => false,
+    }
 }
 
 /// Watch whether a drive letter appears or disappears (a USB stick, a network drive connected elsewhere or
@@ -298,6 +314,19 @@ fn remembered(letter: char) -> Option<String> {
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(&format!("Network\\{letter}")).as_ptr(), wide("RemotePath").as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut c_void, &mut len) };
     let s = from_wide(&buf);
     (r == 0 && !s.is_empty()).then_some(s)
+}
+
+/// A folder on a network drive by its address: “Z:\x” → “\\server\share\x”; any other path is given back as it is. For
+/// processes with administrator rights: they do not see the letters connected by the user.
+pub fn net_address(p: &Path) -> PathBuf {
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let s = p.to_string_lossy();
+    let mut c = s.chars();
+    let (Some(l), Some(':')) = (c.next().filter(char::is_ascii_alphabetic), c.next()) else { return p.to_path_buf() };
+    let (mut buf, mut len) = ([0u16; 1024], 1024u32);
+    let r = unsafe { WNetGetConnectionW(wide(&format!("{l}:")).as_ptr(), buf.as_mut_ptr(), &mut len) };
+    let to = if r == 0 { from_wide(&buf) } else { UNCONNECTED.lock().unwrap().get(&l.to_ascii_uppercase()).cloned().unwrap_or_default() };
+    if to.is_empty() { p.to_path_buf() } else { PathBuf::from(format!("{}{}", to.trim_end_matches('\\'), c.as_str())) }
 }
 
 /// Whether `letter` is a network drive: connected or only saved.

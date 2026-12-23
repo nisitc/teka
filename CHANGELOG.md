@@ -2,6 +2,33 @@
 
 English release notes. The release description on GitHub is taken from the “What's new in X.Y” section below, followed by the Ukrainian notes from [DOCS.md](DOCS.md).
 
+### What's new in 0.52.2
+- **All dialogs look and work alike.** The main button is coloured and stands at the bottom right, next to *Cancel*; every window of this kind has a cross; buttons, fields and empty check boxes have an outline and are easy to see. Enter presses the main button, Esc closes the window (also backups, the crash log, updates and the filter library).
+- **Wrong input is explained in the dialog itself**, and the dialog stays open. Before, connecting without a server name or with a wrong port closed it together with everything typed; the name of an archive could contain characters Windows does not allow.
+- **A tab shows new files as soon as you go to it.** Only the folders in view are watched; a file that came while another tab was open (received from a phone, downloaded) was missing until F5, also when Windows opened the folder.
+- **Tabs of a drive that is not there keep their folder.** If a stick was taken out, or a drive was not ready when Teka started with Windows, such a tab turned into *This PC* for good. Now it waits and opens the folder when the drive appears.
+- **Teka no longer crashes** when a negative or a huge number of days is typed in *Select by conditions*, *Copy with filter* or a filter.
+- **Attributes and dates**: only what you have changed is applied. With *Also for the contents of selected folders* the other attributes of the folder (hidden, system, archive) were forced on all files inside. One click on an empty box now sets it; the names of the attributes are translated.
+- In *Select by conditions* the cursor stands in the name field at once. Enter on a focused *Cancel* cancels in *Connect to server* too, instead of connecting; in *Copy with filter* Enter works in every field.
+- **Tab stays inside an open dialog** and goes around it: fields, the main button, *Cancel*. Before, it went on to the menu and the panes behind, and *Cancel* came before the main button. A click beside an open dialog no longer reaches the panes behind it.
+- The installer no longer flashes white when it opens.
+- The installer: *Done* stands at the bottom, not in the middle of the window.
+- **Uninstalling asks for the permission of an administrator first.** Before, answering *No* left the program in place but removed it from *Installed apps*.
+- Splitting a file refuses to make more than 999 parts.
+- *About* tells the truth: files have long been copied by Teka itself, not by the windows of Windows.
+- Names in questions stand in the quotation marks of the language; the colours of synchronization can be read in the light theme.
+
+### What's new in 0.52.1
+- **If the window flickers or blinks**: the installer and the window of the first start now have a checkbox that turns on “Compatible window output”. Before, one had to find it in the settings while the window was flickering.
+- **Settings → Toolbars → Keys**: click a command, and the buttons below the list act on it: *Change*, *No key*, *Default*. They are always in sight; the “✕” in every row is gone.
+- **Duration of animations** now applies to the folder tree and the preview pane too, not only to folders.
+- **The folder tree always stops at the open folder.** With folders holding thousands of subfolders, or on a slow disk, it could fly past, and the names could stay cut off on the right.
+- **Search (Ctrl+F)** and *Save layout…* select the previous text: what you type replaces it instead of being added to it.
+- The button *Two panes* no longer turns the second pane off when both are open.
+- *Command Prompt here* opens in a network folder (`\\server\folder`), and the consoles started as administrator open in a folder on a network drive. Before, they stayed in `System32`.
+- Screen readers find files in the thumbnail, list and tile views.
+- Hints name the full path to a settings page, for example *Settings → Toolbars → Keys* in the list of keyboard shortcuts; some of them led to a page that has moved.
+
 ### What's new in 0.52
 - **An assistant may change files, if you allow it** (*Settings → System → Other programs and assistants → Allow assistants to change files*, off by default). An assistant connected through MCP can then open a folder and select files in the window, create a folder, rename, copy, move and put files into the Recycle Bin.
   - Before every change Teka shows what is to be done, with full paths, and waits for *Allow* or *Refuse*; without an answer the request is refused. The question can be turned off for an assistant you trust completely.
