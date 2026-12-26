@@ -26,6 +26,21 @@ function Run-Checked($Program, [string[]] $Arguments) {
     }
 }
 
+function Get-UpstreamRelease([string] $Tag) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        Write-Host "Downloading $Tag from upstream (attempt $attempt/3)"
+        $options = @('-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=90')
+        if ($attempt -gt 1) { $options += @('-c', 'http.version=HTTP/1.1') }
+        & $gitExe @options fetch --progress --no-tags upstream tag $Tag
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -lt 3) {
+            Write-Host 'Fetch failed. Retrying with HTTP/1.1...'
+            Start-Sleep -Seconds (3 * $attempt)
+        }
+    }
+    throw "Could not fetch $Tag after 3 attempts. Check the Git errors above and run the updater again."
+}
+
 function Invoke-CargoStage([string] $Action, [string] $Label) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "[$Label] Starting at $(Get-Date -Format HH:mm:ss)"
@@ -110,7 +125,8 @@ try {
     if (!$release) { throw 'No stable upstream tag found.' }
     $tag = $release.Tag
     Write-Host "Updating to $tag"
-    Run-Checked $gitExe @('fetch', '--no-tags', 'upstream', 'tag', $tag)
+    $step = "Fetch $tag from upstream"
+    Get-UpstreamRelease $tag
     if ((Run-Checked $gitExe @('rev-parse', "refs/tags/$tag")) -ne $release.Hash) {
         throw "The local tag $tag does not match upstream."
     }
