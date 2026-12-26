@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 function Find-Git {
-    $command = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+    $command = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) { return $command.Source }
 
     $roots = @(
