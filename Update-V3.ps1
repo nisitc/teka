@@ -26,13 +26,32 @@ function Run-Checked($Program, [string[]] $Arguments) {
     }
 }
 
-function Get-UpstreamRelease([string] $Tag) {
+function Get-UpstreamRelease([string] $Tag, [string[]] $RemoteTags) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         Write-Host "Downloading $Tag from upstream (attempt $attempt/3)"
         $options = @('-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=90')
         if ($attempt -gt 1) { $options += @('-c', 'http.version=HTTP/1.1') }
         & $gitExe @options fetch --progress --no-tags upstream tag $Tag
         if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -eq 1) {
+            # Smaller transfers preserve completed downloads if a later pack disconnects.
+            $base = & $gitExe describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>$null
+            $intermediate = @()
+            foreach ($line in $RemoteTags) {
+                if ($line -notmatch '\s+refs/tags/(v\d+\.\d+\.\d+)$') { continue }
+                $version = $Matches[1]
+                if ($version -eq $base) { break }
+                if ($version -ne $Tag) { $intermediate += $version }
+            }
+            if ($base -and $version -eq $base) {
+                [array]::Reverse($intermediate)
+                foreach ($checkpoint in $intermediate) {
+                    Write-Host "Fetching intermediate tag $checkpoint"
+                    & $gitExe @options fetch --progress --no-tags upstream tag $checkpoint
+                    if ($LASTEXITCODE -ne 0) { break }
+                }
+            }
+        }
         if ($attempt -lt 3) {
             Write-Host 'Fetch failed. Retrying with HTTP/1.1...'
             Start-Sleep -Seconds (3 * $attempt)
@@ -126,7 +145,7 @@ try {
     $tag = $release.Tag
     Write-Host "Updating to $tag"
     $step = "Fetch $tag from upstream"
-    Get-UpstreamRelease $tag
+    Get-UpstreamRelease $tag $tags
     if ((Run-Checked $gitExe @('rev-parse', "refs/tags/$tag")) -ne $release.Hash) {
         throw "The local tag $tag does not match upstream."
     }
