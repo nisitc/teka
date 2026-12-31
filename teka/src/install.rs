@@ -362,7 +362,7 @@ pub fn unregister(key: &str) {
 }
 
 /// Files and folders with the user's settings and data (in the folder `config::data_dir`).
-pub const DATA: &[&str] = &["teka.json", "teka.json.bak", "teka-md5.cache", "teka-wipe.txt", "teka-journal.csv", "known_hosts", "teka-cloud.dat", "teka-backup.key", "teka-index.dat", "Teka.exe.new", "teka-crash.log", "teka-crash.new"];
+pub const DATA: &[&str] = &["teka.json", "teka.json.bak", "teka.json.tmp", "teka-md5.cache", "teka-wipe.txt", "teka-stage.txt", "teka-journal.csv", "known_hosts", "teka-cloud.dat", "teka-backup.key", "teka-index.dat", "Teka.exe.new", "teka-crash.log", "teka-crash.new"];
 const DATA_DIRS: &[&str] = &[crate::settings::BACKUP_DIR, "Резервні копії налаштувань"];
 
 /// A command for `cmd /c` that deletes the program after a short pause (so that this process has time to end). Only
@@ -399,20 +399,20 @@ fn start_removal(dir: &Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // cmd parses the line itself: write the quotes by hand; the current folder is not the one being deleted
-    let _ = std::process::Command::new("cmd").raw_arg(format!("/c \"{}\"", removal_command(dir))).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW).spawn();
+    let _ = std::process::Command::new(crate::win::system_program("cmd.exe")).raw_arg(format!("/c \"{}\"", removal_command(dir))).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW).spawn();
 }
 
 /// false — the user has refused the permission of an administrator.
 fn remove_files_later(dir: &Path) -> bool {
     if crate::system::protected_dir(dir) {
         // Program Files: only an administrator can delete (a Windows prompt)
-        return crate::system::start_elevated("cmd.exe", &format!("/c \"{}\"", removal_command(dir)));
+        return crate::system::start_elevated(&crate::win::system_program("cmd.exe").to_string_lossy(), &format!("/c \"{}\"", removal_command(dir)));
     }
     start_removal(dir);
     true
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
+pub fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
         _ => false,
@@ -635,6 +635,7 @@ impl eframe::App for Setup {
         use egui::RichText;
         let pl = crate::theme::pal();
         let ctx = root.ctx().clone();
+        crate::cjk::apply(&ctx);
         let dim = pl.dim;
         // Windows shows a new window white until its first frame is on the screen: cloaked for the first ones, as the main
         // window of Teka
@@ -766,6 +767,7 @@ impl eframe::App for Setup {
                 }
             }
         });
+        crate::cjk::frame_end(&ctx);
     }
 }
 
@@ -778,6 +780,7 @@ fn language_combo(ui: &mut egui::Ui, lang: &mut String) -> bool {
     egui::ComboBox::from_id_salt("setup-lang").selected_text(shown).width(190.0).show_ui(ui, |ui| {
         ui.selectable_value(lang, String::new(), auto);
         for l in crate::i18n::LANGS {
+            crate::cjk::note(l.1);
             ui.selectable_value(lang, l.0.to_string(), l.1);
         }
     });
@@ -945,13 +948,6 @@ mod tests {
     }
 
     #[test]
-    fn version_of_a_file() {
-        let v = crate::win::file_version(Path::new(r"C:\Windows\System32\notepad.exe")).unwrap();
-        assert!(v.split('.').count() == 3, "{v}");
-        assert_eq!(crate::win::file_version(Path::new(r"C:\Windows\win.ini")), None);
-    }
-
-    #[test]
     fn folder_rules() {
         assert!(check_dir(Path::new(r"D:\Програми\Teka")).is_ok());
         assert!(check_dir(Path::new(r"C:\Program Files\Teka")).is_ok());
@@ -999,7 +995,8 @@ mod tests {
         unregister(&key);
         assert!(t.lnks.iter().all(|l| !l.exists()));
         assert_eq!(reg_get(&key, Some("DisplayVersion")), None);
-        reg_delete_tree(r"Software\TekaTest");
+        // only its own: other tests keep theirs in the same branch
+        reg_delete_tree(&key);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -168,7 +168,7 @@ pub fn take_drives_changed() -> bool {
 /// A drive: at once — what is already known, while fresh information is collected by a separate thread (no more than
 /// one per drive and no more than once per `every`). The second value — whether this call started a poll.
 pub(super) fn poll_drive(letter: char, net: bool, every: std::time::Duration) -> (DriveData, bool) {
-    let mut m = NET_DRIVES.lock().unwrap();
+    let mut m = NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner());
     let d = m.entry(letter).or_default();
     let mut started = false;
     if !d.busy && d.checked.is_none_or(|t| t.elapsed() > every) {
@@ -180,7 +180,7 @@ pub(super) fn poll_drive(letter: char, net: bool, every: std::time::Duration) ->
                 if !net {
                     new.seek = seek_penalty(letter);
                 }
-                let mut m = NET_DRIVES.lock().unwrap();
+                let mut m = NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner());
                 let d = m.entry(letter).or_default();
                 let changed = d.data != new;
                 *d = NetDrive { data: new, busy: false, checked: Some(std::time::Instant::now()) };
@@ -211,8 +211,8 @@ pub const LIST_WAIT: std::time::Duration = std::time::Duration::from_millis(20);
 
 pub(super) static DRIVE_READY: std::sync::Condvar = std::sync::Condvar::new();
 
-/// Drives that did not answer within `DISK_WAIT`: while the request goes on, do not wait for them any more.
-pub(super) static STUCK: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Drives with requests nobody waits for any more: how many, since when. While they go on, a frame does not wait for the drive again.
+pub(super) static STUCK: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (usize, std::time::Instant)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 pub(super) fn disk_of(p: &Path) -> PathBuf {
     p.components().next().map(|c| PathBuf::from(c.as_os_str())).unwrap_or_default()
@@ -221,10 +221,27 @@ pub(super) fn disk_of(p: &Path) -> PathBuf {
 /// A request to a drive the window waits for at most `DISK_WAIT`. `None` — the drive has not answered yet (or is
 /// still busy with the previous request); when it answers, the window is repainted.
 pub fn quick<T: Send + 'static>(p: &Path, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    quick_in(p, DISK_WAIT, work)
+}
+
+/// How long the window may stand still for an answer without which it cannot go on (does such a file exist there already?). A server
+/// that is off says nothing for 20 s and more. Less than the 2 s after which the crash log calls the window hung.
+pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// `quick` with its own patience.
+pub fn quick_in<T: Send + 'static>(p: &Path, wait: std::time::Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let disk = disk_of(p);
-    if STUCK.lock().unwrap().contains_key(&disk) {
-        return None;
+    let begun = std::time::Instant::now();
+    loop {
+        let Some(since) = STUCK.lock().unwrap_or_else(|e| e.into_inner()).get(&disk).map(|x| x.1) else { break };
+        // A request of a moment ago (`look` asks anew beside the window) is no silence: an action that came right after it was refused,
+        // and from an archive on a hard disk files could be copied only twice. Who has been silent for long is not waited for
+        if wait <= DISK_WAIT || since.elapsed() >= wait || begun.elapsed() >= wait {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
+    let wait = wait.saturating_sub(begun.elapsed());
     let (tx, rx) = std::sync::mpsc::channel();
     let stuck = std::sync::Arc::new(std::sync::Mutex::new((false, false))); // (answered, not waited for)
     let (st, d) = (stuck.clone(), disk.clone());
@@ -232,14 +249,17 @@ pub fn quick<T: Send + 'static>(p: &Path, work: impl FnOnce() -> T + Send + 'sta
         .name("disk".into())
         .spawn(move || {
             com_init();
-            let _ = tx.send(work());
-            let mut s = st.lock().unwrap();
+            // (after a panic the drive would count as silent until Teka is started again)
+            if let Ok(v) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+                let _ = tx.send(v);
+            }
+            let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
             s.0 = true;
             if s.1 {
-                let mut m = STUCK.lock().unwrap();
+                let mut m = STUCK.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(n) = m.get_mut(&d) {
-                    *n -= 1;
-                    if *n == 0 {
+                    n.0 -= 1;
+                    if n.0 == 0 {
                         m.remove(&d);
                     }
                 }
@@ -248,15 +268,15 @@ pub fn quick<T: Send + 'static>(p: &Path, work: impl FnOnce() -> T + Send + 'sta
             }
         })
         .ok()?;
-    if let Ok(v) = rx.recv_timeout(DISK_WAIT) {
+    if let Ok(v) = rx.recv_timeout(wait) {
         return Some(v);
     }
-    let mut s = stuck.lock().unwrap();
+    let mut s = stuck.lock().unwrap_or_else(|e| e.into_inner());
     if s.0 {
         return rx.try_recv().ok();
     }
     s.1 = true;
-    *STUCK.lock().unwrap().entry(disk).or_default() += 1;
+    STUCK.lock().unwrap_or_else(|e| e.into_inner()).entry(disk).or_insert((0, begun)).0 += 1; // (since the question, not since the end of the waiting)
     None
 }
 
@@ -268,9 +288,179 @@ pub fn is_slow_path(p: &Path) -> bool {
     match pre.kind() {
         Prefix::Disk(l) | Prefix::VerbatimDisk(l) => {
             let l = l.to_ascii_uppercase() as char;
-            NET_DRIVES.lock().unwrap().get(&l).is_none_or(|d| d.data.seek != Some(false))
+            NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner()).get(&l).is_none_or(|d| d.data.seek != Some(false))
         }
         _ => true,
+    }
+}
+
+/// What stands at a path.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Nothing,
+    File,
+    Dir,
+}
+
+/// (A share may be closed for the user while a folder in it is open: that is an answer too.)
+fn root_is_there(r: &Path) -> bool {
+    std::fs::metadata(r).map_or_else(|e| e.raw_os_error() == Some(5), |_| true)
+}
+
+/// Asks and waits: only beside the window. `None` — it cannot be said: a server or a drive that has gone answers with an error at once
+/// too, and that is not “nothing is there” (a name taken for a free one would be written over).
+pub fn kind_of(p: &Path) -> Option<Kind> {
+    let e = match std::fs::metadata(p) {
+        Ok(m) => return Some(if m.is_dir() { Kind::Dir } else { Kind::File }),
+        Err(e) => e,
+    };
+    // an alias of a program from the Store cannot be opened, but it is there
+    if std::fs::symlink_metadata(p).is_ok() {
+        return Some(Kind::File);
+    }
+    let on_drive = matches!(p.components().next(), Some(std::path::Component::Prefix(_)));
+    match e.raw_os_error() {
+        // no such file, no such folder, a file in the place of a folder; names that cannot be
+        Some(2 | 3 | 123 | 161 | 267) if !on_drive || p.ancestors().last().is_some_and(root_is_there) => Some(Kind::Nothing),
+        // closed for this user, held by a program: it is there
+        Some(5 | 32) => Some(Kind::File),
+        _ if !on_drive => Some(Kind::Nothing),
+        _ => None,
+    }
+}
+
+/// What stands at a path now, for an action that has to know; `None` — the drive has not answered in time.
+pub fn stands(p: &Path) -> Option<Kind> {
+    if !is_slow_path(p) {
+        return kind_of(p);
+    }
+    let q = p.to_path_buf();
+    quick_in(p, ANSWER_WAIT, move || kind_of(&q)).flatten()
+}
+
+/// The first of the names (1, 2, 3…) that is surely free; `None` — the drive does not answer, and none may be written to. The time
+/// has a limit: a folder closed for the user may say “it is there, but closed” to every name.
+pub fn free_name(name: impl Fn(usize) -> PathBuf) -> Option<PathBuf> {
+    let since = std::time::Instant::now();
+    for n in 1.. {
+        if since.elapsed() > ANSWER_WAIT {
+            return None;
+        }
+        let p = name(n);
+        match stands(&p) {
+            Some(Kind::Nothing) => return Some(p),
+            None => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// One path of each drive that may take its time: files of a collection or of a search lie on several.
+pub fn one_of_each(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    paths.iter().filter(|p| is_slow_path(p) && seen.insert(disk_of(p))).cloned().collect()
+}
+
+/// Those that the Recycle Bin will not take. What cannot be asked about belongs to them: a promise less is better than one too much.
+pub fn lost_of(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let silent: Vec<PathBuf> = one_of_each(paths).iter().filter(|p| stands(p).is_none()).map(|p| disk_of(p)).collect();
+    let mut rooms = Default::default();
+    let unsure = |p: &Path| is_slow_path(p) && std::fs::symlink_metadata(p).is_err() && !super::gone(p);
+    paths.iter().filter(|p| silent.contains(&disk_of(p)) || no_way_back_by(p, &mut rooms).is_some() || unsure(p)).cloned().collect()
+}
+
+static WINDOW: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+
+/// Called once by the thread that draws the windows.
+pub fn this_draws() {
+    let _ = WINDOW.set(std::thread::current().id());
+}
+
+/// `look` in the thread of the windows; others have the time to ask and wait.
+pub fn look_or_ask(p: &Path) -> Option<Kind> {
+    if WINDOW.get() == Some(&std::thread::current().id()) { look(p) } else { kind_of(p) }
+}
+
+/// Something surely stands there. Never to look for a free name (`free_name`): “no” is also said when nobody answers.
+pub fn there(p: &Path) -> bool {
+    stands(p).is_some_and(|k| k != Kind::Nothing)
+}
+
+/// What stands at a path, for questions asked in every frame: a drive that may sleep is asked beside the window and once in 3 s; the
+/// last answer is given meanwhile. `None` — nothing is known yet.
+pub fn look(p: &Path) -> Option<Kind> {
+    if !is_slow_path(p) {
+        return kind_of(p);
+    }
+    type Seen = std::collections::HashMap<PathBuf, (Option<Kind>, std::time::Instant)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let known = {
+        let mut m = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let m = m.get_or_insert_with(Default::default);
+        if m.len() > 2000 {
+            m.clear();
+        }
+        match m.get_mut(p) {
+            Some((k, at)) if at.elapsed().as_secs() < 3 => return *k,
+            Some((k, at)) => {
+                *at = std::time::Instant::now();
+                *k
+            }
+            None => {
+                m.insert(p.to_path_buf(), (None, std::time::Instant::now()));
+                None
+            }
+        }
+    };
+    let q = p.to_path_buf();
+    // (the first answer is waited for a little, later ones are not)
+    let wait = if known.is_none() { DISK_WAIT } else { std::time::Duration::ZERO };
+    quick_in(p, wait, move || {
+        let k = kind_of(&q);
+        if let Some(m) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            m.insert(q, (k, std::time::Instant::now()));
+        }
+        k
+    })
+    .map_or(known, |k| k)
+}
+
+/// Something that is read beside the window: an ordinary drive answers at once, a server may take its time.
+pub enum Late<T> {
+    Ready(T),
+    Reading(std::sync::mpsc::Receiver<T>),
+}
+
+impl<T: Send + 'static> Late<T> {
+    /// Waits at most `DISK_WAIT`.
+    pub fn read(work: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            com_init();
+            let _ = tx.send(work());
+            wake();
+        });
+        match rx.recv_timeout(DISK_WAIT) {
+            Ok(v) => Late::Ready(v),
+            Err(_) => Late::Reading(rx),
+        }
+    }
+
+    /// Beside the window only when one of the paths may take its time.
+    pub fn of(paths: &[&Path], work: impl FnOnce() -> T + Send + 'static) -> Self {
+        if paths.iter().any(|p| is_slow_path(p)) { Late::read(work) } else { Late::Ready(work()) }
+    }
+
+    /// `None` — still being read (or the reading has ended with a fault: then it stays so).
+    pub fn get(&mut self) -> Option<&mut T> {
+        if let Late::Reading(rx) = self {
+            *self = Late::Ready(rx.try_recv().ok()?);
+        }
+        match self {
+            Late::Ready(v) => Some(v),
+            Late::Reading(_) => None,
+        }
     }
 }
 
@@ -289,7 +479,7 @@ pub fn is_dir_quick(p: &Path) -> Option<bool> {
 /// Check network drives in the background once every 30 s: the computer may have woken up or fallen asleep.
 pub fn poll_net_drives(drives: &[DriveInfo]) {
     for l in drives.iter().filter(|d| d.kind == DriveKind::Network).filter_map(|d| d.root.to_string_lossy().chars().next()) {
-        let old = NET_DRIVES.lock().unwrap().get(&l).is_some_and(|d| d.checked.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(30)));
+        let old = NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner()).get(&l).is_some_and(|d| d.checked.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(30)));
         if old {
             poll_drive(l, true, NET_EVERY);
         }
@@ -299,7 +489,7 @@ pub fn poll_net_drives(drives: &[DriveInfo]) {
 /// Whether a network drive did not answer the last check (the computer is off or asleep).
 pub fn net_drive_offline(root: &Path) -> bool {
     let Some(l) = root.to_string_lossy().chars().next() else { return false };
-    NET_DRIVES.lock().unwrap().get(&l).is_some_and(|d| d.checked.is_some() && d.data.total == 0)
+    NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner()).get(&l).is_some_and(|d| d.checked.is_some() && d.data.total == 0)
 }
 
 /// Saved network drives that are not in this session (0.47.1): the server did not answer when signing in to Windows,
@@ -325,7 +515,7 @@ pub fn net_address(p: &Path) -> PathBuf {
     let (Some(l), Some(':')) = (c.next().filter(char::is_ascii_alphabetic), c.next()) else { return p.to_path_buf() };
     let (mut buf, mut len) = ([0u16; 1024], 1024u32);
     let r = unsafe { WNetGetConnectionW(wide(&format!("{l}:")).as_ptr(), buf.as_mut_ptr(), &mut len) };
-    let to = if r == 0 { from_wide(&buf) } else { UNCONNECTED.lock().unwrap().get(&l.to_ascii_uppercase()).cloned().unwrap_or_default() };
+    let to = if r == 0 { from_wide(&buf) } else { UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).get(&l.to_ascii_uppercase()).cloned().unwrap_or_default() };
     if to.is_empty() { p.to_path_buf() } else { PathBuf::from(format!("{}{}", to.trim_end_matches('\\'), c.as_str())) }
 }
 
@@ -333,7 +523,7 @@ pub fn net_address(p: &Path) -> PathBuf {
 fn is_net_letter(letter: char) -> bool {
     match unsafe { GetDriveTypeW(wide(&format!("{letter}:\\")).as_ptr()) } {
         4 => true,
-        1 => UNCONNECTED.lock().unwrap().contains_key(&letter.to_ascii_uppercase()),
+        1 => UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&letter.to_ascii_uppercase()),
         _ => false,
     }
 }
@@ -341,7 +531,7 @@ fn is_net_letter(letter: char) -> bool {
 /// Why a network drive is unavailable — for showing next to the name; `None` — it is all right.
 pub fn net_drive_state(root: &Path) -> Option<&'static str> {
     let l = root.to_string_lossy().chars().next()?;
-    if UNCONNECTED.lock().unwrap().contains_key(&l) {
+    if UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&l) {
         return Some(crate::i18n::t("не підключено"));
     }
     net_drive_offline(root).then(|| crate::i18n::t("не в мережі"))
@@ -356,10 +546,10 @@ pub fn connect_net_drive(p: &Path) -> std::io::Result<()> {
     let Some(Component::Prefix(pre)) = p.components().next() else { return Ok(()) };
     let Prefix::Disk(l) = pre.kind() else { return Ok(()) };
     let l = l.to_ascii_uppercase() as char;
-    if net_root(p).is_some_and(|r| SIGNING_IN.lock().unwrap().contains(&r)) {
+    if net_root(p).is_some_and(|r| SIGNING_IN.lock().unwrap_or_else(|e| e.into_inner()).contains(&r)) {
         return Ok(()); // the sign-in window is open — do not connect with the old password meanwhile
     }
-    let Some(remote) = UNCONNECTED.lock().unwrap().get(&l).cloned() else { return Ok(()) };
+    let Some(remote) = UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).get(&l).cloned() else { return Ok(()) };
     let (mut local, mut remote) = (wide(&format!("{l}:")), wide(&remote));
     let mut nr: NETRESOURCEW = unsafe { std::mem::zeroed() };
     nr.dwType = RESOURCETYPE_DISK;
@@ -376,8 +566,8 @@ pub fn connect_net_drive(p: &Path) -> std::io::Result<()> {
 
 /// The drive `l` has just been connected: read the name and size anew.
 fn connected(l: char) {
-    UNCONNECTED.lock().unwrap().remove(&l);
-    if let Some(d) = NET_DRIVES.lock().unwrap().get_mut(&l) {
+    UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).remove(&l);
+    if let Some(d) = NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&l) {
         d.checked = None;
     }
     net_changed();
@@ -400,7 +590,7 @@ static SIGNING_IN: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> = std::
 /// Remember whether credentials are the reason of a failure with a network folder (`None` — the folder was read).
 pub fn note_net_error(p: &Path, e: Option<&std::io::Error>) {
     let Some(root) = net_root(p) else { return };
-    if SIGNING_IN.lock().unwrap().contains(&root) {
+    if SIGNING_IN.lock().unwrap_or_else(|e| e.into_inner()).contains(&root) {
         return;
     }
     let login = match e.and_then(|e| e.raw_os_error()) {
@@ -410,7 +600,7 @@ pub fn note_net_error(p: &Path, e: Option<&std::io::Error>) {
         Some(5) => p.components().count() <= root.components().count(),
         _ => false,
     };
-    let mut m = NEED_LOGIN.lock().unwrap();
+    let mut m = NEED_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
     if login {
         m.insert(root);
     } else {
@@ -419,18 +609,18 @@ pub fn note_net_error(p: &Path, e: Option<&std::io::Error>) {
 }
 
 pub fn net_login_needed(p: &Path) -> bool {
-    net_root(p).is_some_and(|r| NEED_LOGIN.lock().unwrap().contains(&r))
+    net_root(p).is_some_and(|r| NEED_LOGIN.lock().unwrap_or_else(|e| e.into_inner()).contains(&r))
 }
 
 /// Sign in to a server through the Windows window (Teka does not see the password; Windows itself offers to remember
 /// it). Waits for the user — only in the background. Error 1223 — the user changed their mind.
 pub fn net_login(p: &Path, owner: isize) -> std::io::Result<()> {
     let Some(root) = net_root(p) else { return Ok(()) };
-    if !SIGNING_IN.lock().unwrap().insert(root.clone()) {
+    if !SIGNING_IN.lock().unwrap_or_else(|e| e.into_inner()).insert(root.clone()) {
         return Ok(()); // the sign-in window is already open
     }
     let r = sign_in(&root, owner);
-    SIGNING_IN.lock().unwrap().remove(&root);
+    SIGNING_IN.lock().unwrap_or_else(|e| e.into_inner()).remove(&root);
     r
 }
 
@@ -439,7 +629,7 @@ fn sign_in(root: &Path, owner: isize) -> std::io::Result<()> {
     let text = root.to_string_lossy().trim_end_matches('\\').to_string();
     let letter = text.strip_suffix(':').and_then(|s| s.chars().next()).map(|c| c.to_ascii_uppercase());
     let mut local = letter.map(|l| wide(&format!("{l}:")));
-    let saved = letter.and_then(|l| UNCONNECTED.lock().unwrap().get(&l).cloned());
+    let saved = letter.and_then(|l| UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).get(&l).cloned());
     // the drive is connected, but under a name the server does not allow to read
     let was = local.is_some() && saved.is_none();
     let remote = match (&local, saved) {
@@ -473,13 +663,13 @@ fn sign_in(root: &Path, owner: isize) -> std::io::Result<()> {
         // not signed in — bring back the connection there was
         unsafe { WNetAddConnection3W(null_mut(), &nr, null(), null(), 0) };
         // and read the folder again: the reason of the failure will be found anew
-        NEED_LOGIN.lock().unwrap().remove(root);
+        NEED_LOGIN.lock().unwrap_or_else(|e| e.into_inner()).remove(root);
         net_changed();
     }
     if r != 0 && !matches!(r, 85 | 1202) {
         return Err(std::io::Error::from_raw_os_error(r as i32));
     }
-    NEED_LOGIN.lock().unwrap().remove(root);
+    NEED_LOGIN.lock().unwrap_or_else(|e| e.into_inner()).remove(root);
     if let Some(l) = letter {
         connected(l);
     }
@@ -489,7 +679,7 @@ fn sign_in(root: &Path, owner: isize) -> std::io::Result<()> {
 /// Free drive letters, from Z: backwards; A: and B: at the end. Letters of saved drives are taken too.
 pub fn free_letters() -> Vec<char> {
     let mask = unsafe { GetLogicalDrives() };
-    let saved = UNCONNECTED.lock().unwrap();
+    let saved = UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner());
     ('A'..='Z').rev().filter(|l| mask & (1 << (*l as u8 - b'A')) == 0 && !saved.contains_key(l)).collect()
 }
 
@@ -538,7 +728,7 @@ pub fn drive_in_use(e: &std::io::Error) -> bool {
 
 /// Whether it is a saved network drive not connected in this session.
 pub fn is_unconnected(root: &Path) -> bool {
-    root.to_string_lossy().chars().next().is_some_and(|l| UNCONNECTED.lock().unwrap().contains_key(&l.to_ascii_uppercase()))
+    root.to_string_lossy().chars().next().is_some_and(|l| UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&l.to_ascii_uppercase()))
 }
 
 /// Name of a drive that is not connected yet, as in Explorer: “share (\\server) (Z:)”.
@@ -592,22 +782,22 @@ pub fn dir_available(p: &Path) -> bool {
         return p.is_dir();
     }
     if net_root(p).is_none() {
-        let known = NET_DIRS.lock().unwrap().known.get(p).copied();
+        let known = NET_DIRS.lock().unwrap_or_else(|e| e.into_inner()).known.get(p).copied();
         let Some((ok, at)) = known else {
             let r = is_dir_quick(p);
             let now = std::time::Instant::now();
             // no answer — check once more in the next frames
             if let Some(ok) = r {
-                NET_DIRS.lock().unwrap().known.insert(p.to_path_buf(), (ok, Some(now)));
+                NET_DIRS.lock().unwrap_or_else(|e| e.into_inner()).known.insert(p.to_path_buf(), (ok, Some(now)));
             }
             return r.unwrap_or(true);
         };
         if at.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(5)) {
             let q = p.to_path_buf();
-            NET_DIRS.lock().unwrap().known.insert(q.clone(), (ok, None));
+            NET_DIRS.lock().unwrap_or_else(|e| e.into_inner()).known.insert(q.clone(), (ok, None));
             std::thread::spawn(move || {
                 let new = q.is_dir();
-                NET_DIRS.lock().unwrap().known.insert(q, (new, Some(std::time::Instant::now())));
+                NET_DIRS.lock().unwrap_or_else(|e| e.into_inner()).known.insert(q, (new, Some(std::time::Instant::now())));
                 if new != ok {
                     wake();
                 }
@@ -615,7 +805,7 @@ pub fn dir_available(p: &Path) -> bool {
         }
         return ok;
     }
-    let mut m = NET_DIRS.lock().unwrap();
+    let mut m = NET_DIRS.lock().unwrap_or_else(|e| e.into_inner());
     let (ok, fresh) = match m.known.get(p) {
         Some((ok, at)) => (*ok, at.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(30))),
         None => (false, false),
@@ -635,7 +825,7 @@ pub(super) fn check_net_dirs() {
     let mut dead: Vec<PathBuf> = Vec::new();
     loop {
         let p = {
-            let mut m = NET_DIRS.lock().unwrap();
+            let mut m = NET_DIRS.lock().unwrap_or_else(|e| e.into_inner());
             match m.queue.pop() {
                 Some(p) => p,
                 None => {
@@ -649,7 +839,7 @@ pub(super) fn check_net_dirs() {
         if !ok && !dead.contains(&root) && !root.is_dir() {
             dead.push(root);
         }
-        let old = NET_DIRS.lock().unwrap().known.insert(p, (ok, Some(std::time::Instant::now())));
+        let old = NET_DIRS.lock().unwrap_or_else(|e| e.into_inner()).known.insert(p, (ok, Some(std::time::Instant::now())));
         if old.is_none_or(|(o, _)| o != ok) {
             if let Some(c) = NET_WAKER.get() {
                 c.request_repaint();
@@ -687,7 +877,7 @@ pub(super) fn drives_with(every: Option<std::time::Duration>) -> Vec<DriveInfo> 
     // show the saved network drives that are not in the session too (Explorer shows them with a cross)
     let gone: std::collections::BTreeMap<char, String> =
         (0..26u32).filter(|i| mask & (1 << i) == 0).map(|i| (b'A' + i as u8) as char).filter_map(|l| remembered(l).map(|r| (l, r))).collect();
-    *UNCONNECTED.lock().unwrap() = gone.clone();
+    *UNCONNECTED.lock().unwrap_or_else(|e| e.into_inner()) = gone.clone();
     let found: Vec<(char, String, u32)> = (0..26u32)
         .map(|i| (i, (b'A' + i as u8) as char))
         .filter(|(i, l)| mask & (1 << i) != 0 || gone.contains_key(l))
@@ -708,7 +898,7 @@ pub(super) fn drives_with(every: Option<std::time::Duration>) -> Vec<DriveInfo> 
             wait.push(*l);
         }
     }
-    let known = NET_DRIVES.lock().unwrap();
+    let known = NET_DRIVES.lock().unwrap_or_else(|e| e.into_inner());
     let (known, _) = DRIVE_READY.wait_timeout_while(known, DISK_WAIT, |m| wait.iter().any(|l| m.get(l).is_some_and(|d| d.busy))).unwrap();
     let mut v = Vec::new();
     for (letter, root, dt) in found {
@@ -901,6 +1091,87 @@ pub fn active_window() -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that is off (an address that leads nowhere) holds nothing up, whatever the window asks.
+    #[test]
+    fn silent_server_holds_nothing_up() {
+        use std::time::Instant;
+        let ctx = egui::Context::default();
+        let p = PathBuf::from("\\\\10.255.255.1\\share\\some.folder\\a.txt");
+        let quick = |what: &str, limit: u128, work: &mut dyn FnMut()| {
+            let t = Instant::now();
+            work();
+            assert!(t.elapsed().as_millis() < limit, "{what}: {:?}", t.elapsed());
+        };
+        quick("look", 400, &mut || assert_ne!(look(&p), Some(Kind::Dir)));
+        quick("look again", 20, &mut || (0..100).for_each(|_| assert_ne!(look(&p), Some(Kind::Dir))));
+        quick("text", 400, &mut || drop(crate::docview::open(&p)));
+        quick("hex", 400, &mut || drop(crate::docview::hex(&p)));
+        quick("properties", 400, &mut || drop(crate::propwin::PropWin::new(p.clone(), &ctx)));
+        quick("backups", 1500, &mut || drop(crate::backupwin::BackupWin::new("\\\\10.255.255.1\\share\\copies")));
+    }
+
+    /// A question right after one that nobody waited for gets its answer; a drive that is silent for long is not waited for again and again.
+    #[test]
+    fn a_question_after_another() {
+        use std::time::{Duration, Instant};
+        let ms = Duration::from_millis;
+        let (busy, dead) = (Path::new("teka-busy\\x"), Path::new("teka-dead\\x"));
+        for _ in 0..5 {
+            assert_eq!(quick_in(busy, Duration::ZERO, move || std::thread::sleep(ms(30))), None);
+            assert_eq!(quick_in(busy, DISK_WAIT, || 1), None, "a frame does not wait");
+            assert_eq!(quick_in(busy, ANSWER_WAIT, || 1), Some(1));
+        }
+        let end = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let e = end.clone();
+        let hang = move || while !e.load(std::sync::atomic::Ordering::Relaxed) { std::thread::sleep(ms(5)) };
+        assert_eq!(quick_in(dead, Duration::ZERO, hang), None);
+        let t = Instant::now();
+        assert_eq!(quick_in(dead, ms(300), || 1), None);
+        assert!((250..900).contains(&t.elapsed().as_millis()));
+        let t = Instant::now();
+        assert_eq!(quick_in(dead, ms(300), || 1), None);
+        assert!(t.elapsed().as_millis() < 100, "{:?}", t.elapsed());
+        // who has just been waited for in vain is not waited for once more
+        let (e, two) = (end.clone(), Path::new("teka-dead2\\x"));
+        assert_eq!(quick_in(two, ms(300), move || while !e.load(std::sync::atomic::Ordering::Relaxed) { std::thread::sleep(ms(5)) }), None);
+        let t = Instant::now();
+        assert_eq!(quick_in(two, ms(300), || 1), None);
+        assert!(t.elapsed().as_millis() < 100, "{:?}", t.elapsed());
+        end.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(ms(100));
+        assert_eq!(quick_in(dead, ms(300), || 1), Some(1));
+    }
+
+    /// A drive that is not there is not an empty one, whatever it is asked; a free name is only one that is surely free.
+    #[test]
+    fn no_answer_is_not_nothing() {
+        let l = (b'D'..=b'Z').rev().find(|l| unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() } & (1 << (l - b'A')) == 0).unwrap() as char;
+        let p = PathBuf::from(format!("{l}:\\folder"));
+        assert_eq!((kind_of(&p), stands(&p)), (None, None));
+        assert_eq!(free_name(|n| p.join(n.to_string())), None);
+        assert_eq!(crate::app::there_already(&["a.txt".into()], &p), None);
+        // the drive that answers comes first: the other one is asked too
+        assert_eq!(lost_of(&[std::env::temp_dir(), p.join("a")]), [p.join("a")]);
+        let t = std::time::Instant::now();
+        assert_eq!(free_name(|_| std::env::temp_dir()), None);
+        assert!(t.elapsed().as_secs() < 4);
+        let d = std::env::temp_dir().join(format!("teka-free-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("1")).unwrap();
+        std::fs::write(d.join("2"), "x").unwrap();
+        assert_eq!(free_name(|n| d.join(n.to_string())), Some(d.join("3")));
+        assert_eq!(kind_of(&d.join("2\\inside")), Some(Kind::Nothing));
+        assert_eq!(crate::app::there_already(&["1".into(), "9".into()], &d), Some(vec!["1".into()]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_stands_there() {
+        let d = std::env::temp_dir();
+        assert_eq!(look(&d), Some(Kind::Dir));
+        assert_eq!(look(&std::env::current_exe().unwrap()), Some(Kind::File));
+        assert_eq!(look(&d.join("teka-no-such-thing")), Some(Kind::Nothing));
+    }
 
     /// Live: a saved drive T: (the entry HKCU\Network\T, RemotePath), connecting and disconnecting a free letter. To
     /// run: TEKA_NET_LIVE=<shared folder> `cargo test net_drives_live -- --ignored --nocapture`.

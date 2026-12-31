@@ -1201,6 +1201,8 @@ uk: Виберіть архів
 en: Select an archive
 uk: архів
 en: archive
+uk: Розпакування
+en: Extracting
 uk: Розпакування «{name}»
 en: Extracting “{name}”
 uk: Стискати можна файли зі звичайної теки
@@ -1267,10 +1269,6 @@ uk: Моя розкладка {n}
 en: My layout {n}
 uk: Розкладку «{name}» відкрито
 en: Layout “{name}” opened
-uk: Список ({n}) відкрито для друку в браузері — там же «Зберегти як PDF»
-en: The list ({n}) is open for printing in the browser — “Save as PDF” is there too
-uk: Не вдалося підготувати друк: {}
-en: Could not prepare printing: {}
 uk: Завдання «{}»: теку не знайдено
 en: Task “{}”: folder not found
 uk: Власної кнопки «{l}» більше немає
@@ -1893,8 +1891,6 @@ uk: Не знайдено 7z.exe — встановіть 7-Zip або NanaZip
 en: 7z.exe not found — install 7-Zip or NanaZip
 uk: 7z.exe завершився з кодом {}
 en: 7z.exe exited with code {}
-uk: Архів захищено паролем — відкрийте його в 7-Zip
-en: The archive is password-protected — open it in 7-Zip
 uk: Не вдалося прочитати «{inner}» з архіву
 en: Could not read “{inner}” from the archive
 uk: Нічого стискати
@@ -2425,8 +2421,6 @@ uk: шлях до теки
 en: folder path
 uk: Додати введену теку (порожнє поле — теку іншої панелі)
 en: Add the entered folder (empty field — the other pane’s folder)
-uk: Шукати й назви файлів усередині архівів (ZIP, а з 7-Zip — 7z, RAR тощо)
-en: Also search file names inside archives (ZIP, and with 7-Zip — 7z, RAR etc.)
 uk: Без запитів доступу
 en: No access prompts
 uk: Мовчки пропускати теки, до яких немає доступу
@@ -2915,6 +2909,8 @@ uk: Підказки при наведенні на файл (тип, розмі
 en: Tooltips when hovering a file (type, size, dates, photo thumbnail)
 uk: Повільний подвійний клік по назві — перейменувати
 en: Slow double-click on a name — rename
+uk: Подвійний клік по порожньому місцю списку — на рівень вище
+en: Double click on an empty spot of the list — go up one level
 uk: Клік по значку в таблиці: теку розгорнути на місці, файл відкрити
 en: Click on an icon in the table: expand a folder in place, open a file
 uk: Режим Power: клік і стрілки не скидають виділення (виділяють клік, пробіл, Insert)
@@ -3015,8 +3011,8 @@ uk: Порожня назва — типова. Мітки зберігають�
 en: An empty name means the default. Labels are stored by number, so renaming does not lose already labeled files.
 uk: Типова назва й колір
 en: Default name and color
-uk: Обчислювати розміри тек автоматично (у фоні, для видимих панелей)
-en: Calculate folder sizes automatically (in the background, for visible panes)
+uk: Обчислювати розміри тек автоматично (у фоні, лише в активній панелі)
+en: Calculate folder sizes automatically (in the background, only in the active pane)
 uk: Лише на локальних дисках (не мережа, не флешки й картки)
 en: Only on local drives (not network, USB drives or cards)
 uk: Те саме, що кнопка 📏 «Розміри тек». Для однієї теки — пробіл або правий клік → «Обчислити розмір», працює завжди.
@@ -3173,8 +3169,8 @@ uk: Лівіше
 en: Left
 uk: Правіше
 en: Right
-uk: Власних кнопок ще немає
-en: No custom buttons yet
+uk: Власних кнопок ще немає. Створіть їх тут: Додатково → Власні кнопки й сценарії
+en: No custom buttons yet. Create them here: Advanced → Custom buttons and scripts
 uk: + Нова панель
 en: + New bar
 uk: Готові набори ▾
@@ -5936,5 +5932,301 @@ en: Close Teka
 uk: Не закривати
 en: Do not close
 
+uk: Ще триває: {}.\nЯкщо закрити «Теку» зараз, уже розпаковане буде прибрано, а ваші файли лишаться як є.
+en: Still going on: {}.\nIf you close Teka now, what has been extracted so far is removed, and your files stay as they are.
+uk: Роботу тим часом закінчено, «Теку» можна закривати.
+en: The work is finished meanwhile, Teka can be closed.
 uk: Ще триває: {}.\nЯкщо закрити «Теку» зараз, робота зупиниться на півдорозі: файли, до яких не дійшла черга, лишаться як є.
 en: Still going on: {}.\nIf you close Teka now, the work stops half-way: files whose turn has not come stay as they are.
+uk: Робота триває. Вікно повернеться, якщо клацнути кільце з відсотками вгорі, поруч із «Довідкою»
+en: Still working. To bring the window back, click the ring with the percentage at the top, next to “Help”
+uk: Кодування
+en: Encoding
+uk: Кирилиця
+en: Cyrillic
+uk: Західна Європа
+en: Western European
+uk: Центральна Європа
+en: Central European
+uk: Грецька
+en: Greek
+uk: Турецька
+en: Turkish
+uk: Китайська спрощена
+en: Chinese Simplified
+uk: Китайська традиційна
+en: Chinese Traditional
+uk: Японська
+en: Japanese
+uk: Корейська
+en: Korean
+uk: Кодування: {}
+en: Encoding: {}
+uk: Текст нечитабельний? Виберіть інше кодування
+en: Is the text unreadable? Choose another encoding
+
+uk: заміна ще триває: перезапустіть «Теку» за хвилину
+en: the replacement is still going on: restart Teka in a minute
+
+uk: Не вдалося перейменувати «{}»: {}
+en: Could not rename “{}”: {}
+
+uk: Збій під час роботи: подробиці — у журналі збоїв
+en: A fault during the work: see the crash log for details
+
+uk: Одна тека лежить усередині іншої: так їх не синхронізувати
+en: One folder lies inside the other: they cannot be synchronized this way
+
+uk: Оновлення завантажено. «Тека» перезапуститься, щойно закінчить те, що зараз триває.
+en: The update is downloaded. Teka will restart as soon as it has finished what is going on now.
+
+uk: Команди Windows — лише для файлів з однієї теки
+en: Windows commands: only for files from one folder
+
+uk: Налаштування відновлено. Сценарії подій, зовнішні декодери й доступ інших програм із копії вимкнено: перегляньте їх і ввімкніть самі, якщо довіряєте.
+en: Settings restored. Event scripts, external decoders and access of other programs from the backup are switched off: look at them and switch them on yourself if you trust them.
+
+uk: Вираз задовгий або має забагато вкладених частин
+en: The expression is too long or has too many nested parts
+
+uk: Цей файл з інтернету. Перегляд відкриє його в іншій програмі, тож показуйте лише те, чому довіряєте.
+en: This file is from the internet. The preview opens it in another program, so show only what you trust.
+
+uk: «Тека» забуде пароль, а вже зашифровані копії ({}) відкриються лише ним. Якщо пароль записано, натисніть «Вимкнути шифрування» ще раз.
+en: Teka will forget the password, and the backups encrypted already ({}) open only with it. If you have written the password down, press “Turn encryption off” once more.
+
+uk: Пароль задано. Копії, зашифровані раніше ({}), відкриваються попереднім паролем: не загубіть його.
+en: The password is set. Backups encrypted earlier ({}) open with the previous password: do not lose it.
+
+uk: «{}»: посилання на теку пропущено
+en: “{}”: a link to a folder, left out
+
+uk: Не вдалося прочитати теку
+en: Could not read the folder
+
+uk: «{}» не відповідає
+en: “{}” does not answer
+
+uk: Перейменування…
+en: Renaming…
+
+uk: Шукати й усередині архівів: за назвами файлів і за текстом у них. Великі архіви 7z і RAR читаються довше.
+en: Search inside archives too: by file names and by the text in the files. Big 7z and RAR archives take longer to read.
+
+uk: Архівів, прочитаних не повністю: {}
+en: Archives not read completely: {}
+
+uk:   ·  пошук зупинено, переглянуто {}
+en:   ·  search stopped, {} looked through
+
+uk: пошук зупинено
+en: search stopped
+
+uk: Вибране лежить у різних архівах. Копіюйте файли кожного архіву окремо.
+en: The selected files are in different archives. Copy the files of each archive separately.
+
+
+uk: Друк: сторінка {} з {}
+en: Printing: page {} of {}
+
+
+uk: Друк скасовано
+en: Printing cancelled
+
+uk: Не вдалося надрукувати: {}
+en: Could not print: {}
+
+uk: такої сторінки немає, усього сторінок: {}
+en: there is no such page, pages in all: {}
+
+
+
+uk: Вікно друку вже відкрите
+en: The print window is already open
+
+
+uk: Скасувати друк
+en: Cancel printing
+
+uk: Друкувати далі
+en: Go on printing
+
+uk: забагато стовпців для цього аркуша; приберіть зайві або виберіть альбомний
+en: too many columns for this sheet; hide some or choose landscape
+
+uk: Друк уже триває
+en: Printing is already under way
+
+uk: Друк: сторінка {}
+en: Printing: page {}
+
+uk: Надіслано на друк, сторінок: {}
+en: Sent to the printer, pages: {}
+
+uk: Готую до друку…
+en: Preparing for printing…
+
+uk: Попередній друк ще триває. Скасувати його?
+en: The previous printing is still going on. Cancel it?
+
+uk: Друк ще триває.\nЯкщо закрити «Теку» зараз, вийдуть не всі сторінки.
+en: Printing is still going on.\nIf you close Teka now, not all pages will come out.
+
+uk: Друк
+en: Printing
+
+uk: Друкувати…
+en: Print…
+
+uk: Немає чого друкувати
+en: There is nothing to print
+
+uk: Зачекайте, доки файл відкриється
+en: Wait until the file has opened
+
+uk: Цей документ показує інша програма: відкрийте його в ній і друкуйте звідти
+en: Another program shows this document: open it there and print from it
+
+uk: сторінку {} не вдалося намалювати
+en: page {} could not be drawn
+
+uk: Копії
+en: Copies
+
+uk: Аркушів: {}
+en: Sheets: {}
+
+uk: Сторінок: {}…
+en: Pages: {}…
+
+uk: Готую сторінки…
+en: Preparing the pages…
+
+uk: Принтер
+en: Printer
+
+uk: Принтерів немає
+en: No printers
+
+uk: Сторінки
+en: Pages
+
+uk: Вибрані
+en: Chosen ones
+
+uk: Усі
+en: All
+
+uk: Орієнтація
+en: Orientation
+
+uk: Горизонтальна
+en: Landscape
+
+uk: Вертикальна
+en: Portrait
+
+uk: Папір
+en: Paper
+
+uk: Двосторонній
+en: Two-sided
+
+uk: За довгим краєм
+en: Flip on the long edge
+
+uk: За коротким краєм
+en: Flip on the short edge
+
+uk: Колір
+en: Colour
+
+uk: Кольоровий
+en: In colour
+
+uk: Чорно-білий
+en: Black and white
+
+uk: Вікно друку Windows…
+en: Print window of Windows…
+
+uk: Властивості принтера…
+en: Printer properties…
+
+uk: Друкувати
+en: Print
+
+uk: Поля
+en: Margins
+
+uk: Найменші
+en: Smallest
+
+uk: Вузькі, {} мм
+en: Narrow, {} mm
+
+uk: Широкі, {} мм
+en: Wide, {} mm
+
+uk: Звичайні, {} мм
+en: Normal, {} mm
+
+uk: Попередня сторінка
+en: Previous page
+
+uk: Наступна сторінка
+en: Next page
+
+uk: Сторінка {}
+en: Page {}
+
+uk: У Windows немає жодного принтера
+en: Windows has no printers
+
+uk: Принтер «{}» не відповідає
+en: The printer “{}” does not answer
+
+uk: Принтер «{}» ще не відповів: можливо, він спить або вимкнений. Зачекайте або виберіть інший.
+en: The printer “{}” has not answered yet: it may be asleep or off. Wait or choose another one.
+
+uk: Вийшло б {} сторінок: мабуть, далеко внизу чи праворуч аркуша є зайва клітинка
+en: That would be {} pages: there is probably a stray cell far down or to the right on the sheet
+
+uk: Потрібен пароль до архіву
+en: The archive needs a password
+
+uk: Windows не змогла розшифрувати файл
+en: Windows could not decrypt the file
+
+uk: Файл зашифровано.
+en: The file is encrypted.
+
+uk: Файли в цьому архіві зашифровано.
+en: The files in this archive are encrypted.
+
+uk: Ввести пароль…
+en: Enter the password…
+
+uk: Архів із паролем
+en: Archive with a password
+
+uk: Пароль для «{}»:
+en: Password for “{}”:
+
+uk: «Тека» пам'ятає його, доки її не закрито; на диск він не записується.
+en: Teka remembers it until it is closed; it is not written to the drive.
+
+uk: Щоб відкрити такий архів із паролем, потрібен 7-Zip або NanaZip
+en: To open such an archive with a password you need 7-Zip or NanaZip
+
+uk: Аркуш
+en: Sheet
+
+uk: Усі аркуші
+en: All sheets
+
+uk: Скасовую друк…
+en: Cancelling the printing…
+
+uk: Пароль не підходить до цього файлу, або файл пошкоджено
+en: The password does not fit this file, or the file is damaged

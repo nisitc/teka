@@ -31,6 +31,8 @@ pub enum ViewOut {
     Prefs(u8, bool, bool),
     /// The window keeps its size, or follows the photos again.
     Fixed(bool),
+    /// Print; the window it belongs to.
+    Print(Box<crate::print::What>, isize),
 }
 
 /// Viewer background: 0 — dark, 1 — black, 2 — white, 3 — checkerboard.
@@ -61,6 +63,7 @@ impl Pic {
 enum After {
     Copy,
     Crop,
+    Print,
 }
 
 struct Loaded {
@@ -84,6 +87,7 @@ pub struct ImgView {
     born: Instant,
     /// The window cloaked for the first frames after showing (0 — none).
     cloaked: isize,
+    /// Encodings chosen by hand in this window.
     /// The OS window (0 — not found yet) and the monitor: where to open it, later — where it is.
     hwnd: isize,
     pub monitor: Option<[i32; 2]>,
@@ -101,6 +105,8 @@ pub struct ImgView {
     /// All the pixels of the current photo when `shown` has fewer: being read or ready.
     whole: Option<(PathBuf, Option<Arc<Image>>)>,
     after: Option<After>,
+    /// Goes to the printer with this frame.
+    to_print: Option<Box<crate::print::What>>,
     /// The greatest side of the monitor in pixels.
     screen: u32,
     error: Option<String>,
@@ -183,6 +189,8 @@ enum Cmd {
     Bg(u8),
     Hex,
     Dark,
+    /// Read the text in this encoding (`textenc`); None — in the one that seems right.
+    Encoding(Option<u32>),
     Info,
     Fixed,
     Top,
@@ -196,6 +204,7 @@ enum Cmd {
     External,
     Wallpaper,
     CopyPath,
+    Print,
     Props,
     Close,
 }
@@ -218,7 +227,7 @@ struct Apps {
 }
 
 fn is_virtual(p: &Path) -> bool {
-    !p.exists()
+    crate::archive::virtual_parts(p).is_some()
 }
 
 /// `side` — the greatest side that is enough, None — all the pixels.
@@ -267,6 +276,7 @@ impl ImgView {
             shown: None,
             whole: None,
             after: None,
+            to_print: None,
             screen: crate::win::largest_monitor_side(),
             error: None,
             zoom: None,
@@ -413,6 +423,7 @@ impl ImgView {
                 match self.after.take() {
                     Some(After::Copy) => self.copy(),
                     Some(After::Crop) => self.crop_save(),
+                    Some(After::Print) => self.print(),
                     None => {}
                 }
             }
@@ -754,6 +765,9 @@ impl ImgView {
             }
             ctx.request_repaint();
         }
+        if let Some(w) = self.to_print.take() {
+            out.push(ViewOut::Print(w, self.hwnd));
+        }
         if std::mem::take(&mut self.prefs_changed) {
             out.push(ViewOut::Prefs(self.bg, self.on_top, self.info));
         }
@@ -766,7 +780,7 @@ impl ImgView {
     /// To the Recycle Bin: at once, or after the question if the settings want it.
     fn delete(&mut self, p: PathBuf, out: &mut Vec<ViewOut>) {
         // where there is no bin it is always asked: the file would be gone for good
-        if self.confirm || crate::win::no_way_back(&p).is_some() {
+        if self.confirm || !crate::win::lost_of(std::slice::from_ref(&p)).is_empty() {
             self.ask = Some(p);
         } else {
             out.push(ViewOut::Delete(p));
@@ -848,6 +862,7 @@ impl ImgView {
                 Key::H if mods.ctrl => self.toggle_hex(),
                 Key::C if mods.ctrl => self.copy(),
                 Key::S if mods.ctrl => self.crop_save(),
+                Key::P if mods.ctrl => self.print(),
                 Key::C => self.sel_mode = !self.sel_mode,
                 Key::Escape if self.sel.is_some() => self.sel = None,
                 Key::F10 => {
@@ -910,6 +925,13 @@ impl ImgView {
         self.prefs_changed = true;
     }
 
+    /// Read the text in another encoding (None — the one that seems right) and remember it for this file.
+    fn read_as(&mut self, to: Option<u32>) {
+        let Some(cur) = self.current().cloned() else { return };
+        self.doc.iter_mut().for_each(|d| d.read_as(to, &cur));
+        crate::textenc::change(Some(to), &cur, 0, true);
+    }
+
     fn toggle_hex(&mut self) {
         self.hex = !self.hex;
         self.load_doc();
@@ -955,6 +977,39 @@ impl ImgView {
         self.set_note(m);
     }
 
+    /// Ctrl+P: the selected area, the whole photo as it is shown, or the document.
+    fn print(&mut self) {
+        let Some(cur) = self.current().cloned() else { return };
+        if let Some(d) = &self.doc {
+            match d.to_print(&cur) {
+                Ok(w) => self.to_print = Some(Box::new(w)),
+                Err(e) => self.set_note(e),
+            }
+            return;
+        }
+        if self.need_full() {
+            self.after = Some(After::Print);
+            return;
+        }
+        // (the photo before this one may still be on the screen)
+        if !self.current_shown() {
+            self.set_note(crate::i18n::t("Зачекайте, доки файл відкриється").into());
+            return;
+        }
+        let Some((w, h, rgba)) = self.rendered() else { return };
+        let name = cur.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.to_print = Some(Box::new(crate::print::What::Doc(crate::printdoc::What::Photo { name, w, h, rgba })));
+    }
+
+    /// What the printing says: this window has asked for it.
+    pub fn told(&mut self, hwnd: isize, s: &str) -> bool {
+        if self.hwnd != hwnd {
+            return false;
+        }
+        self.set_note(s.into());
+        true
+    }
+
     /// Ctrl+S: save the selected area as a new file next to the original (for an archive — next to the archive).
     fn crop_save(&mut self) {
         if self.doc.is_some() || self.sel.is_none() {
@@ -966,16 +1021,16 @@ impl ImgView {
         }
         let Some(src) = self.current().cloned() else { return };
         let Some((w, h, px)) = self.rendered() else { return };
-        let dir = if is_virtual(&src) { src.ancestors().find(|a| a.is_file()).and_then(Path::parent) } else { src.parent() };
-        let Some(dir) = dir.map(Path::to_path_buf) else { return };
+        let dir = if is_virtual(&src) { crate::archive::holder(&src).as_deref().and_then(Path::parent).map(Path::to_path_buf) } else { src.parent().map(Path::to_path_buf) };
+        let Some(dir) = dir else { return };
         let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| crate::imaging::save_fmt(e).is_some()).unwrap_or_else(|| "png".into());
-        let mut out = dir.join(crate::tr!("{stem} (обрізано).{ext}", stem, ext));
-        let mut n = 2;
-        while out.exists() {
-            out = dir.join(crate::tr!("{stem} (обрізано {n}).{ext}", stem, n, ext));
-            n += 1;
-        }
+        let free = crate::win::free_name(|n| dir.join(if n == 1 { crate::tr!("{stem} (обрізано).{ext}", stem, ext) } else { crate::tr!("{stem} (обрізано {n}).{ext}", stem, n, ext) }));
+        // the picture is written right into this name: without an answer it could be over another one
+        let Some(out) = free else {
+            self.set_note(crate::tr!("«{}» не відповідає", dir.display()));
+            return;
+        };
         let m = match crate::imaging::save_rgba(w, h, &px, &out) {
             Ok(()) => {
                 // the new file is next to this one in the row, and the counter knows of it
@@ -1060,6 +1115,7 @@ impl ImgView {
             }
             Cmd::Hex => self.toggle_hex(),
             Cmd::Dark => self.toggle_dark(),
+            Cmd::Encoding(to) => self.read_as(to),
             Cmd::Info => {
                 self.info = !self.info;
                 self.prefs_changed = true;
@@ -1080,6 +1136,7 @@ impl ImgView {
                 }
             }
             Cmd::Reveal => out.extend(cur.map(ViewOut::Reveal)),
+            Cmd::Print => self.print(),
             Cmd::External => out.extend(cur.map(ViewOut::OpenExternal)),
             Cmd::Wallpaper => out.extend(cur.map(ViewOut::Wallpaper)),
             Cmd::CopyPath => {
@@ -1108,7 +1165,7 @@ impl ImgView {
         let slot = found.clone();
         std::thread::spawn(move || {
             let v = crate::win::open_with_apps(&p);
-            *slot.lock().unwrap() = Some(v);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
             crate::win::wake();
         });
         self.apps = Some(Apps { ext, found, shown: None });
@@ -1141,6 +1198,7 @@ impl ImgView {
             mi(ui, pick, "crop", Tone::Purple, t("Обрізати й зберегти"), "Ctrl+S", seen, Cmd::Crop);
         }
         mi(ui, pick, "clipboard-list", Tone::Text, t("Копіювати шлях"), "", true, Cmd::CopyPath);
+        mi(ui, pick, "printer", Tone::Text, t("Друкувати…"), "Ctrl+P", seen, Cmd::Print);
         ui.separator();
         // a picture inside an archive is not a file yet: nothing for other programs
         if !virt {
@@ -1148,7 +1206,7 @@ impl ImgView {
                 let ctx = ui.ctx().clone();
                 let Some(a) = &mut self.apps else { return };
                 if a.shown.is_none() {
-                    a.shown = a.found.lock().unwrap().take().map(|v| {
+                    a.shown = a.found.lock().unwrap_or_else(|e| e.into_inner()).take().map(|v| {
                         v.into_iter()
                             .map(|h| {
                                 let tex = h.icon.map(|(w, h, px)| ctx.load_texture("open-with", egui::ColorImage::from_rgba_unmultiplied([w, h], &px), Default::default()));
@@ -1219,6 +1277,7 @@ impl ImgView {
                 ui.separator();
                 mi(ui, &mut cmd, "folder-open", Tone::Yellow, crate::i18n::t("Показати в теці"), "", true, Cmd::Reveal);
                 mi(ui, &mut cmd, "external-link", Tone::Blue, crate::i18n::t("Відкрити в програмі Windows"), "", !virt, Cmd::External);
+                mi(ui, &mut cmd, "printer", Tone::Text, crate::i18n::t("Друкувати…"), "Ctrl+P", true, Cmd::Print);
                 if !doc {
                     ui.separator();
                     mi(ui, &mut cmd, "crop", Tone::Purple, crate::i18n::t("Зберегти виділене як файл"), "Ctrl+S", self.sel.is_some(), Cmd::Crop);
@@ -1259,6 +1318,13 @@ impl ImgView {
                 mi(ui, &mut cmd, if self.hex { "check" } else { "binary" }, Tone::Purple, crate::i18n::t("Шістнадцятковий перегляд"), "Ctrl+H", true, Cmd::Hex);
                 if let Some(on) = self.doc_dark() {
                     mi(ui, &mut cmd, if on { "check" } else { "contrast" }, Tone::Blue, crate::i18n::t("Темний документ"), "D", true, Cmd::Dark);
+                }
+                if let Some((page, by_hand)) = self.doc.as_ref().and_then(|d| d.encoding()) {
+                    crate::menuicons::submenu(ui, k!("Кодування"), |ui| {
+                        if let Some(to) = crate::textenc::menu(ui, page, by_hand) {
+                            cmd = Some(Cmd::Encoding(to));
+                        }
+                    });
                 }
                 if !doc {
                     mi(ui, &mut cmd, if self.fixed { "check" } else { "lock" }, Tone::Blue, crate::i18n::t("Не змінювати розмір вікна"), "", true, Cmd::Fixed);
@@ -1368,6 +1434,13 @@ impl ImgView {
             ui.label(RichText::new(format!("{}/{}", self.idx + 1, self.files.len())).small().color(dim));
             if let Some(d) = &self.doc {
                 ui.label(RichText::new(d.describe()).small().color(dim));
+            }
+            if let Some((page, by_hand)) = self.doc.as_ref().and_then(|d| d.encoding()) {
+                // chosen before the user went to another file and back, or in the panel
+                let clicked = crate::textenc::button(ui, page, by_hand);
+                if let Some(to) = self.current().and_then(|c| crate::textenc::change(clicked, c, page, by_hand)) {
+                    self.read_as(to);
+                }
             }
             if let Some((img, bytes, ms)) = self.shown.as_ref().filter(|_| self.doc.is_none()) {
                 let frames = match (img.frames, img.anim.len()) {

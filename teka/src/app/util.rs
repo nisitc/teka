@@ -37,11 +37,14 @@ pub use crate::menuicons::{check, raw, Caption};
 
 /// The program and its arguments for a console in a folder. The folder is named in the arguments: Windows starts programs
 /// with administrator rights in System32 whatever folder they are given. `cd` refuses “\\server\share”, `pushd` takes it
-/// (and gives it a letter while the console is open).
+/// (and gives it a letter while the console is open). For PowerShell the command is given in Base64: a name of a folder may hold
+/// anything that ends a quotation there, also “’”.
 pub fn shell_command(ps: bool, dir: &Path) -> (&'static str, String) {
     let d = dir.to_string_lossy();
     if ps {
-        ("powershell.exe", format!("-NoExit -Command Set-Location -LiteralPath '{}'", d.replace('\'', "''")))
+        let quoted: String = d.chars().flat_map(|c| std::iter::repeat_n(c, if "'‘’‚‛".contains(c) { 2 } else { 1 })).collect();
+        let utf16: Vec<u8> = format!("Set-Location -LiteralPath '{quoted}'").encode_utf16().flat_map(u16::to_le_bytes).collect();
+        (r"WindowsPowerShell\v1.0\powershell.exe", format!("-NoExit -EncodedCommand {}", crate::webdav::base64(&utf16)))
     } else {
         ("cmd.exe", format!("/K {} \"{d}\"", if d.starts_with(r"\\") { "pushd" } else { "cd /d" }))
     }
@@ -51,8 +54,45 @@ pub fn shell_command(ps: bool, dir: &Path) -> (&'static str, String) {
 fn consoles_open_in_the_folder() {
     assert_eq!(shell_command(false, Path::new(r"C:\a b")), ("cmd.exe", r#"/K cd /d "C:\a b""#.into()));
     assert_eq!(shell_command(false, Path::new(r"\\srv\x")).1, r#"/K pushd "\\srv\x""#);
-    assert!(shell_command(true, Path::new(r"C:\it's")).1.ends_with(r"'C:\it''s'"));
+    let ps = |d: &str| shell_command(true, Path::new(d)).1;
+    let coded = |s: &str| crate::webdav::base64(&s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+    assert!(ps(r"C:\it's").ends_with(&coded(r"Set-Location -LiteralPath 'C:\it''s'")));
+    assert!(ps("C:\\x’; calc; ’").ends_with(&coded("Set-Location -LiteralPath 'C:\\x’’; calc; ’’'")));
     assert_eq!(win::net_address(Path::new(r"C:\x")), Path::new(r"C:\x"));
+}
+
+/// Labels are kept by the path in small letters: those of renamed files get the new one. Says whether anything has changed.
+pub fn move_keys(map: &mut std::collections::HashMap<String, u8>, done: &[(PathBuf, PathBuf)]) -> bool {
+    if map.is_empty() {
+        return false;
+    }
+    let low = |p: &Path| PathBuf::from(crate::tools::label_key(p));
+    let done: Vec<(PathBuf, PathBuf)> = done.iter().map(|(n, o)| (low(n), low(o))).collect();
+    let moves = crate::rename::Moves::new(&done);
+    // all taken out first: files may have changed places
+    let new: Vec<(String, PathBuf)> = map.keys().filter_map(|k| Some((k.clone(), moves.now(Path::new(k))?))).collect();
+    let moved: Vec<(String, u8)> = new.iter().filter_map(|(k, n)| Some((crate::tools::label_key(n), map.remove(k)?))).collect();
+    let any = !moved.is_empty();
+    map.extend(moved);
+    any
+}
+
+/// Those of the names that a folder has already. Many names are looked for in its list, not one by one: on a server every question is a
+/// journey there and back. `None` — the drive does not say.
+pub fn there_already(names: &[PathBuf], dir: &Path) -> Option<Vec<PathBuf>> {
+    if names.len() > 50 && names.iter().all(|n| n.components().count() == 1) {
+        if let Ok(kids) = crate::model::kids(dir) {
+            let have: std::collections::HashSet<String> = kids.iter().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
+            return Some(names.iter().filter(|n| have.contains(&n.to_string_lossy().to_lowercase())).cloned().collect());
+        }
+    }
+    let mut there = Vec::new();
+    for n in names {
+        if win::kind_of(&dir.join(n))? != win::Kind::Nothing {
+            there.push(n.clone());
+        }
+    }
+    Some(there)
 }
 
 /// The look all dialogs share: buttons, fields and check boxes have an outline, otherwise they are lost on the background.
@@ -143,9 +183,24 @@ pub fn what_of(paths: &[PathBuf]) -> String {
     }
 }
 
+/// The names of the first `n` with `sep` between them, and how many more there are.
+pub fn some_names(paths: &[PathBuf], n: usize, sep: &str) -> String {
+    let names: Vec<String> = paths.iter().take(n).map(|p| p.file_name().map_or_else(|| p.display().to_string(), |x| x.to_string_lossy().into_owned())).collect();
+    let more = if paths.len() > names.len() { format!("{}… +{}", if sep == "\n" { sep } else { " " }, paths.len() - names.len()) } else { String::new() };
+    format!("{}{more}", names.join(sep))
+}
+
+/// One name in quotes, or the names of the first six: for a question about files the user has not chosen one by one.
+pub fn named(paths: &[PathBuf]) -> String {
+    if paths.len() == 1 { what_of(paths) } else { some_names(paths, 6, ", ") }
+}
+
 /// A link is among them: its target stays.
 pub fn link_note(paths: &[PathBuf]) -> String {
-    if paths.iter().take(1000).any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())) {
+    if paths.iter().take(1000).any(|p| {
+        let q = p.clone();
+        win::quick_in(p, win::ANSWER_WAIT, move || std::fs::symlink_metadata(q).is_ok_and(|m| m.file_type().is_symlink())) == Some(true)
+    }) {
         format!("\n{}", crate::i18n::t("Посилання зникне, а те, на що воно вказує, лишиться."))
     } else {
         String::new()
@@ -155,11 +210,12 @@ pub fn link_note(paths: &[PathBuf]) -> String {
 /// The words of the question before the Recycle Bin, and whether something would be gone for good (no bin there, or it does not
 /// take the file).
 pub fn recycle_question(paths: &[PathBuf]) -> (String, bool) {
-    let (away, bin): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| crate::win::no_way_back(p).is_some());
+    let away = win::lost_of(paths);
+    let bin: Vec<PathBuf> = if away.is_empty() { Vec::new() } else { let a: std::collections::HashSet<&PathBuf> = away.iter().collect(); paths.iter().filter(|p| !a.contains(p)).cloned().collect() };
     if away.is_empty() {
         return (crate::tr!("Перемістити в Кошик {what}?", what_of(paths)) + link_note(paths).as_str(), false);
     }
-    let gone = crate::tr!("Кошик не прийме {}: видалити назавжди?\nЦе не можна відмінити.", what_of(&away));
+    let gone = crate::tr!("Кошик не прийме {}: видалити назавжди?\nЦе не можна відмінити.", named(&away));
     (if bin.is_empty() { gone } else { format!("{gone}\n{}", crate::tr!("У Кошик піде ще {}", what_of(&bin))) } + link_note(paths).as_str(), true)
 }
 
@@ -308,13 +364,13 @@ pub fn frequent(n: &crate::config::NavPrefs, max: usize) -> Vec<PathBuf> {
 fn dir_available_cached(p: &Path) -> bool {
     use std::time::{Duration, Instant};
     static CACHE: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (bool, Instant)>>> = std::sync::Mutex::new(None);
-    if let Some(&(ok, at)) = CACHE.lock().unwrap().get_or_insert_with(Default::default).get(p) {
+    if let Some(&(ok, at)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(p) {
         if at.elapsed() < Duration::from_secs(5) {
             return ok;
         }
     }
     let ok = win::dir_available(p);
-    CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(p.to_path_buf(), (ok, Instant::now()));
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(p.to_path_buf(), (ok, Instant::now()));
     ok
 }
 
@@ -329,7 +385,7 @@ pub fn home_loc(n: &crate::config::NavPrefs) -> Loc {
     dir.map(Loc::Dir).unwrap_or(Loc::ThisPc)
 }
 
-pub(super) fn setup_style(ctx: &egui::Context) {
+pub fn setup_style(ctx: &egui::Context) {
     // by default egui 0.37 closes the program on Ctrl+Q — in Teka this is FTP: connect
     ctx.options_mut(|o| o.quit_shortcuts.clear());
     use egui::{FontFamily, FontId as F, TextStyle};
@@ -360,6 +416,7 @@ pub(super) fn setup_style(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name(crate::docview::BOLD.into()), bold);
     crate::docview::HAS_BOLD.store(true, std::sync::atomic::Ordering::Relaxed);
     ctx.set_fonts(fonts);
+    crate::cjk::ask_for_missing(ctx);
 
     ctx.all_styles_mut(|style| {
     style.text_styles = [

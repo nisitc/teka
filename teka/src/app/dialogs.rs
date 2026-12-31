@@ -7,7 +7,7 @@ impl App {
     /// The “File already exists” dialog for the current copying. The question “could not copy” (or “not enough
     /// space” before the start) — 0.46.16.
     pub(super) fn error_dialog(&mut self, ctx: &egui::Context) {
-        let f = crate::copier::current().and_then(|p| Some((p.failure.lock().unwrap().clone()?, p.clone())));
+        let f = crate::copier::current().and_then(|p| Some((p.failure.lock().unwrap_or_else(|e| e.into_inner()).clone()?, p.clone())));
         let Some((f, p)) = f else {
             self.holders = None;
             return;
@@ -17,7 +17,7 @@ impl App {
         let file = match f.code {
             _ if f.space => None,
             32 | 33 => Some(&f.src),
-            5 if f.dst.is_file() => Some(&f.dst),
+            5 if win::look(&f.dst) == Some(win::Kind::File) => Some(&f.dst),
             _ => None,
         };
         if self.holders.as_ref().map(|h| &h.file) != file {
@@ -28,7 +28,7 @@ impl App {
         let fname = f.src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.src.display().to_string());
         let title = if f.space { crate::i18n::t("Не вистачає місця") } else if p.kind == crate::copier::Kind::Delete { crate::i18n::t("Не вдалося видалити") } else if p.mv { crate::i18n::t("Не вдалося перемістити") } else { crate::i18n::t("Не вдалося скопіювати") };
         // a program works in this folder: `Busy` says what to do
-        let in_folder = file.is_some_and(|p| p.is_dir());
+        let in_folder = file.is_some_and(|p| win::look(p) == Some(win::Kind::Dir));
         egui::Window::new(title)
             .id(egui::Id::unique("copy-error-dialog"))
             .order(egui::Order::Foreground) // above the window of the progress, which covered its buttons
@@ -123,6 +123,7 @@ impl App {
         self.dialog = Some(match name {
             "new_file" => Dialog::NewFile { dir, text: "Sample.txt".into(), first },
             "password" => Dialog::FtpPassword { base: "sftp://demo@files.example.com".into(), text: String::new(), save: false, first },
+            "arckey" => Dialog::ArcKey { arc: dir.join("Sample.zip"), file: None, text: String::new(), first, then: AfterKey::Nothing, busy: false, wrong: Some(crate::arckey::wrong()) },
             "hostkey" => Dialog::HostKey { base: "sftp://demo@files.example.com".into(), fp: "SHA256:uNiVztksCsDhcc0u9e8BrLJ5m2mFJbF1bFvDk3xT0aQ".into() },
             "cloud" => Dialog::CloudLogin { base: "gdrive://personal".into() },
             "tab_label" => Dialog::TabLabel { pane: 0, idx: 0, text, first },
@@ -153,7 +154,7 @@ impl App {
 
     pub(super) fn replace_dialog(&mut self, ctx: &egui::Context) {
         let Some(p) = crate::copier::current() else { return };
-        let Some(c) = p.conflict.lock().unwrap().clone() else { return };
+        let Some(c) = p.conflict.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
         use crate::copier::Answer;
         let mut pick: Option<(Answer, bool)> = None;
         let when = |x: Option<std::time::SystemTime>| crate::model::fmt_time(x);
@@ -344,6 +345,7 @@ impl App {
             ConfirmThen::Recycle(_) | ConfirmThen::ServerDelete(..) => (k!("Видалити"), k!("Скасувати")),
             ConfirmThen::RecyclePurge(_) | ConfirmThen::ForGood(_) => (k!("Видалити назавжди"), k!("Скасувати")),
             ConfirmThen::Backups => (k!("Резервні копії…"), k!("Закрити")),
+            ConfirmThen::StopPrint => (k!("Скасувати друк"), k!("Друкувати далі")),
             ConfirmThen::Rename(..) => (k!("Перейменувати"), k!("Скасувати")),
             ConfirmThen::UndoForGood(_) => (k!("Видалити назавжди"), k!("Залишити")),
             ConfirmThen::Undo(_) => (k!("Прибрати в Кошик"), k!("Залишити")),
@@ -380,7 +382,7 @@ impl App {
         if answer.is_none() {
             // Del and Enter by habit, and there is no bin: a file must not vanish for good like that; and no work or last copy
             // by an undo, even into the bin
-            let habit = matches!(then, ConfirmThen::Undo(_) | ConfirmThen::UndoForGood(_) | ConfirmThen::Quit) || *danger && matches!(then, ConfirmThen::Recycle(_));
+            let habit = matches!(then, ConfirmThen::Undo(_) | ConfirmThen::UndoForGood(_) | ConfirmThen::Quit | ConfirmThen::Sync) || *danger && matches!(then, ConfirmThen::Recycle(_));
             answer = ctx.input(|i| if !habit && i.key_pressed(egui::Key::Enter) { Some(true) } else if i.key_pressed(egui::Key::Escape) { Some(false) } else { None });
         }
         let Some(yes) = answer else { return };
@@ -389,7 +391,11 @@ impl App {
             (ConfirmThen::Recycle(paths), true) => self.run_op(FileOp::Recycle, paths, None),
             (ConfirmThen::Backups, true) => self.actions.push(Action::OpenBackups),
             (ConfirmThen::Rename(p, name), true) => drop(self.rename_typed(p, name)),
-            (ConfirmThen::Undo(i) | ConfirmThen::UndoForGood(i), true) => self.undo_entry(i, true),
+            (ConfirmThen::Undo(i) | ConfirmThen::UndoForGood(i), true) => {
+                if let Some(i) = self.jobs.place(i) {
+                    self.undo_entry(i, true);
+                }
+            },
             (ConfirmThen::Sync, true) => self.sync_out(SyncOut::Run),
             (ConfirmThen::ForGood(paths), true) => self.submit_op(FileOp::Delete, paths, None),
             (ConfirmThen::RecyclePurge(paths), true) => {
@@ -410,6 +416,7 @@ impl App {
             }
             (ConfirmThen::ReplaceAll(zip, d), true) => self.extract_all(zip, d, true),
             (ConfirmThen::Quit, true) => self.quit(ctx),
+            (ConfirmThen::StopPrint, true) => self.stop_printing(),
             (ConfirmThen::Join(parts, out), true) => self.join(parts, out),
             (ConfirmThen::EmptyBin, true) => {
                 self.jobs.submit(crate::i18n::t("Очищення Кошика"), || crate::recycle::empty().map(|_| None));
@@ -470,6 +477,7 @@ impl App {
             Dialog::TypeSummary(_) => crate::i18n::t("Зведення типів файлів"),
             Dialog::CollectionName { rename: Some(_), .. } => crate::i18n::t("Перейменувати колекцію"),
             Dialog::ZipName { .. } => crate::i18n::t("Стиснути в архів"),
+            Dialog::ArcKey { .. } => crate::i18n::t("Архів із паролем"),
             Dialog::FtpPassword { .. } => crate::i18n::t("Вхід на сервер"),
             Dialog::CloudLogin { .. } => crate::i18n::t("Вхід у хмарне сховище"),
             Dialog::HostKey { .. } => crate::i18n::t("Невідомий сервер SFTP"),
@@ -511,7 +519,7 @@ impl App {
                     let out = TextEdit::singleline(text).desired_width(380.0).show(ui);
                     if *first {
                         out.response.request_focus();
-                        let stem = if !new_folder && !path.is_dir() {
+                        let stem = if !new_folder && win::stands(path) != Some(win::Kind::Dir) {
                             text.rfind('.').filter(|&i| i > 0).map(|i| text[..i].chars().count())
                         } else {
                             None
@@ -757,7 +765,7 @@ impl App {
                     });
                     if let Some(i) = del {
                         let s = self.ftp_sites.remove(i);
-                        if let Some((site, _, _)) = crate::ftp::parse(&s.url).filter(|x| x.0.cloud > 0) {
+                        if let Some((site, _, _)) = crate::ftp::parse(&s.url).filter(|x| x.0.cloud > 0 && !self.ftp_sites.iter().any(|o| crate::ftp::parse(&o.url).is_some_and(|y| y.0.base == x.0.base))) {
                             crate::cloud::logout(&site.base);
                         }
                         cfg_dirty = true;
@@ -810,6 +818,33 @@ impl App {
                         });
                     }
                     match dialog_buttons(ui, Some((crate::i18n::t("   Увійти через браузер   "), ok)), crate::i18n::t("Скасувати"), |_| {}) {
+                        Some(true) => submit = true,
+                        Some(false) => close = true,
+                        None => {}
+                    }
+                }
+                Dialog::ArcKey { arc, text, first, busy, wrong, .. } => {
+                    ui.set_max_width(380.0);
+                    let name = arc.file_name().unwrap_or_default().to_string_lossy();
+                    ui.add(egui::Label::new(crate::tr!("Пароль для «{}»:", name)).wrap());
+                    let r = ui.add_enabled(!*busy, TextEdit::singleline(text).password(true).desired_width(360.0));
+                    if *first {
+                        select_all(ui, &r, text);
+                        r.request_focus();
+                        *first = false;
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !text.is_empty() && !*busy {
+                        submit = true;
+                    }
+                    if let Some(w) = wrong {
+                        ui.add(egui::Label::new(RichText::new(w.as_str()).color(crate::theme::pal().error)).wrap());
+                    }
+                    ui.add(egui::Label::new(RichText::new(crate::i18n::t("«Тека» пам'ятає його, доки її не закрито; на диск він не записується.")).small().color(crate::theme::pal().dim)).wrap());
+                    match dialog_buttons(ui, Some((crate::i18n::t("Відкрити"), !text.is_empty() && !*busy)), crate::i18n::t("Скасувати"), |ui| {
+                        if *busy {
+                            ui.spinner();
+                        }
+                    }) {
                         Some(true) => submit = true,
                         Some(false) => close = true,
                         None => {}
@@ -1006,39 +1041,11 @@ impl App {
                     self.rename_last = Some(last);
                     self.save_config();
                 }
-                match crate::rename::execute(&plan) {
-                    Ok(undo) => {
-                        let what = plural(undo.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
-                        self.status(crate::tr!("Перейменовано: {what} (Ctrl+Z — скасувати)", what));
-                        self.jobs.record(crate::tr!("Пакетне перейменування: {what}", what), Some(Undo::Rename(undo.clone())));
-                        match &mut self.dialog {
-                            Some(Dialog::BatchRename(br)) if !close => br.applied(undo),
-                            _ => self.dialog = None,
-                        }
-                    }
-                    Err(e) => {
-                        self.status(e);
-                        if close {
-                            self.dialog = None;
-                        }
-                    }
-                }
-                self.reload_all();
+                self.start_renaming(plan, close, false);
                 return;
             }
             Some(Outcome::Undo(list)) => {
-                match crate::rename::execute(&list) {
-                    Ok(redo) => {
-                        let what = plural(redo.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
-                        // in the log — as a separate action: Ctrl+Z brings the new names back
-                        self.jobs.record(crate::tr!("Відміна пакетного перейменування: {what}", what), Some(Undo::Rename(redo)));
-                        if let Some(Dialog::BatchRename(br)) = &mut self.dialog {
-                            br.undone();
-                        }
-                    }
-                    Err(e) => self.status(e),
-                }
-                self.reload_all();
+                self.start_renaming(list, false, true);
                 return;
             }
             Some(Outcome::Cancel) => close = true,

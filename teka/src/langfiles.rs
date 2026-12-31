@@ -22,7 +22,7 @@ pub const OFFERED: &[(&str, &str)] = &[
     ("bg", "Български"), ("ca", "Català"), ("cs", "Čeština"), ("da", "Dansk"), ("el", "Ελληνικά"), ("et", "Eesti"), ("fi", "Suomi"), ("hr", "Hrvatski"),
     ("hu", "Magyar"), ("id", "Bahasa Indonesia"), ("it", "Italiano"), ("ja", "日本語"), ("ko", "한국어"), ("lt", "Lietuvių"), ("lv", "Latviešu"), ("nb", "Norsk"),
     ("nl", "Nederlands"), ("pt", "Português"), ("pt-BR", "Português (Brasil)"), ("ro", "Română"), ("sk", "Slovenčina"), ("sl", "Slovenščina"), ("sv", "Svenska"),
-    ("tr", "Türkçe"), ("vi", "Tiếng Việt"), ("zh-CN", "简体中文"), ("zh-TW", "繁體中文"),
+    ("tr", "Türkçe"), ("vi", "Tiếng Việt"), ("zh-TW", "繁體中文"),
 ];
 
 const MAX_FILE: u64 = 8 << 20;
@@ -158,7 +158,7 @@ pub struct LangFile {
 /// are read.
 pub fn list() -> Vec<LangFile> {
     static CACHE: Mutex<(Option<Instant>, Vec<LangFile>)> = Mutex::new((None, Vec::new()));
-    let mut c = CACHE.lock().unwrap();
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if c.0.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
         return c.1.clone();
     }
@@ -269,7 +269,7 @@ pub fn start(ctx: eframe::egui::Context) {
 fn watch() {
     use notify::Watcher;
     static W: Mutex<Option<notify::RecommendedWatcher>> = Mutex::new(None);
-    let mut w = W.lock().unwrap();
+    let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
     let (Some(ctx), None, true) = (CTX.get().cloned(), &*w, dir().is_dir()) else { return };
     let (tx, rx) = std::sync::mpsc::channel();
     let Ok(mut new) = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {

@@ -96,7 +96,24 @@ pub struct App {
     /// “Extract to the other pane”: the names in the archive are being read; the archive, where to.
     /// Files another program is still giving (`virtdrop`): (their folder, where to).
     receiving: Vec<(PathBuf, PathBuf)>,
-    extract_wait: Option<(std::sync::mpsc::Receiver<Option<Vec<PathBuf>>>, PathBuf, PathBuf)>,
+    /// A batch rename (or its undo) goes on beside the window: the result, whether to close the dialog then, whether it is an undo.
+    #[allow(clippy::type_complexity)]
+    /// The backup before an update is being made, since when.
+    update_backup: Option<(win::Late<()>, Instant)>,
+    #[allow(clippy::type_complexity)]
+    renaming: Option<(win::Late<(Vec<(PathBuf, PathBuf)>, Option<String>)>, bool, bool)>,
+    /// The list goes to the printer (`print.rs`), and what has been said of it last.
+    printing: Option<Printing>,
+    print_win: Option<crate::printwin::PrintWin>,
+    /// The list of an archive is being read to know whether what waits needs a password.
+    #[allow(clippy::type_complexity)]
+    arc_look: Vec<(win::Late<()>, PathBuf, Vec<String>, AfterKey)>,
+    /// Items to open in other windows when their password is there: the window, the pane, the archive, the item.
+    arc_open: Vec<(u32, usize, PathBuf, PathBuf)>,
+    /// A password is being tried.
+    #[allow(clippy::type_complexity)]
+    arc_try: Option<(win::Late<Result<(), String>>, PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    extract_wait: Option<(std::sync::mpsc::Receiver<Option<Option<Vec<PathBuf>>>>, PathBuf, PathBuf)>,
     status: Option<(String, Instant)>,
     /// What scripts of events have said lately: (event, words, when).
     said: Vec<(String, String, Instant)>,
@@ -154,7 +171,7 @@ pub struct App {
     coll_jobs: std::collections::HashMap<u64, (SearchJob, String)>,
     /// Values of the additional columns (Windows properties, checksums).
     cols: crate::columns::ColLoader,
-    col_req: Vec<(PathBuf, SortKey)>,
+    col_req: Vec<(PathBuf, SortKey, (u64, Option<std::time::SystemTime>))>,
     /// The library of saved filters and its window.
     filters: Vec<crate::filters::Filter>,
     filter_win: Option<crate::filters::FilterWin>,
@@ -228,9 +245,16 @@ pub struct App {
     /// background: (place, read once more when finished, result).
     net_lists: Vec<(Loc, bool, std::sync::mpsc::Receiver<Result<Vec<crate::model::Entry>, String>>)>,
     /// Labels from NTFS streams still being read in the background (0.46.3).
+    /// Rules that read files: what they are, what they have said, and the readings that go on.
+    rule_src: Vec<crate::filters::Filter>,
+    rule_known: load::RuleKnown,
+    #[allow(clippy::type_complexity)]
+    rule_reads: Vec<(Loc, std::sync::mpsc::Receiver<(PathBuf, (u64, Option<std::time::SystemTime>, u8))>, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     label_reads: Vec<(Loc, std::sync::mpsc::Receiver<std::collections::HashMap<PathBuf, u8>>)>,
     /// Watching network folders — in a thread of its own (`net_watch`).
     net_watch: std::sync::mpsc::Sender<HashSet<PathBuf>>,
+    /// Collections that were read lately: when, and how to stop it.
+    coll_reads: Vec<(Loc, Instant, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     ftp_lists: Vec<(usize, Loc, std::sync::mpsc::Receiver<Result<Vec<crate::model::Entry>, String>>, bool)>,
     hotkey: Option<crate::system::Hotkey>,
     /// Background mode (0.26): the tray icon, the hook for double clicks on the desktop, the first-run window.
@@ -527,6 +551,9 @@ impl eframe::App for App {
         self.poll_searches(ctx);
         self.poll_columns();
         self.poll_extract();
+        self.poll_renaming();
+        self.poll_printing();
+        self.poll_arckey();
         self.poll_received();
         self.poll_ftp(ctx);
         self.poll_net();
@@ -550,6 +577,7 @@ impl eframe::App for App {
         self.window_body(root, ctx, true);
         crate::crashlog::doing(String::new());
         crate::textmenu::frame(ctx);
+        self.show_print_win(ctx);
         let mut vi = 0;
         while vi < self.imgviews.len() {
             self.imgviews[vi].confirm = self.nav.confirm_recycle;
@@ -588,6 +616,7 @@ impl eframe::App for App {
                         Ok(()) => self.status(crate::i18n::t("Шпалери змінено")),
                         Err(e) => self.status(e),
                     },
+                    crate::imgview::ViewOut::Print(what, from) => self.start_printing(*what, from, true, ctx),
                     crate::imgview::ViewOut::OpenExternal(p) => {
                         win::open_bg(move || Ok(p));
                     }
@@ -608,11 +637,17 @@ impl eframe::App for App {
             }
         }
         self.secondary_windows(ctx);
+        // the sizes of the pane just entered are asked for at the start of a frame: do not wait for the mouse
+        if self.folder_sizes && self.has_moved() {
+            ctx.request_repaint();
+        }
         self.track_window(ctx);
         crate::shellmenu::warm_ui(ctx);
         let shown = crate::system::take_shown();
         if shown {
             self.hide_frames = 0; // already shown from the tray
+            self.cloak_frames = 4; // covered until it has a picture (`system::show_hidden`)
+            ctx.request_repaint();
         } else if self.hide_frames > 0 {
             self.hide_frames -= 1;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -647,6 +682,7 @@ impl eframe::App for App {
             v
         };
         crate::shellwin::sync(ctx, &self.inbox, folders);
+        crate::cjk::frame_end(ctx);
     }
 }
 
@@ -671,7 +707,7 @@ impl Drop for FrameLog {
         let Some(file) = std::env::var_os("TEKA_FRAMES") else { return };
         let ms = self.0.elapsed().as_secs_f64() * 1000.0;
         self.1.request_repaint();
-        let mut a = ACC.lock().unwrap();
+        let mut a = ACC.lock().unwrap_or_else(|e| e.into_inner());
         a.0 += 1;
         a.1 += ms;
         a.2 = a.2.max(ms);

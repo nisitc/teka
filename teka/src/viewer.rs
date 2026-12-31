@@ -17,7 +17,8 @@ const TEXT_EXT: &[&str] = &[
 const MAX_TEXT: u64 = 256 * 1024;
 
 enum Text {
-    Shown(String, bool),
+    /// The text, whether it is cut, its encoding, the bytes if it was only guessed, whether it was chosen by hand.
+    Shown { text: String, cut: bool, page: u32, raw: Vec<u8>, by_hand: bool },
     Binary,
     Failed(String),
 }
@@ -39,6 +40,8 @@ pub struct Viewer {
     /// Reads the window did not wait for: the drive is waking up or the file is big (0.44.19).
     text_rx: Option<Reading<Text>>,
     props_rx: Option<Reading<Vec<(String, String)>>>,
+    /// A file and whether it is inside of an archive.
+    arc: Option<(PathBuf, bool)>,
     /// Whether a file really is on disk (not in an archive or on a server).
     real: Option<(PathBuf, bool)>,
     /// Whether a file needs a handler (a cache of the registry lookup).
@@ -47,6 +50,8 @@ pub struct Viewer {
     ours: Option<(PathBuf, bool)>,
     /// The handler was shown in this frame.
     used: bool,
+    /// The button “Enter the password…” was pressed: for this archive and file.
+    pub ask_key: Option<(PathBuf, PathBuf)>,
 }
 
 type Reading<T> = (PathBuf, Option<SystemTime>, std::sync::mpsc::Receiver<T>);
@@ -120,12 +125,23 @@ impl Viewer {
                 let r = if crate::win::is_net_path(&p) { Some(true) } else if crate::win::is_slow_path(&p) { crate::win::quick(&e.path, move || p.exists()) } else { Some(p.exists()) };
                 self.real = r.map(|r| (e.path.clone(), r));
             }
+            // a file in an archive with a password
+            if let Some(arc) = crate::arckey::holder(&e.path) {
+                ui.add_space(8.0);
+                ui.label(crate::i18n::t("Файл зашифровано."));
+                if ui.button(crate::i18n::t("Ввести пароль…")).clicked() {
+                    self.ask_key = Some((arc, e.path.clone()));
+                }
+                return;
+            }
             let real = self.real.as_ref().is_some_and(|r| r.1);
             // a document Teka draws itself (PDF, Word, Excel, Markdown)
             if self.ours.as_ref().is_none_or(|(p, _)| p != &e.path) {
                 self.ours = Some((e.path.clone(), crate::docview::draws_document(&e.path)));
             }
-            let own = !e.is_dir && real && self.ours.as_ref().is_some_and(|o| o.1);
+            // in an archive too: `docview::open` reads it from there
+            let packed = !real && !e.is_dir && self.packed(&e.path);
+            let own = !e.is_dir && (real || packed) && self.ours.as_ref().is_some_and(|o| o.1);
             if !own {
                 self.own = None;
             }
@@ -165,7 +181,11 @@ impl Viewer {
                 let vis = rect.intersect(ui.clip_rect());
                 let ppp = ui.ctx().pixels_per_point();
                 let r = [(vis.min.x * ppp) as i32, (vis.min.y * ppp) as i32, (vis.max.x * ppp) as i32, (vis.max.y * ppp) as i32];
-                if self.host.as_ref().is_none_or(|hst| hst.path != e.path) {
+                let ask = self.host.as_ref().is_none_or(|hst| hst.path != e.path) && crate::preview::needs_yes(&e.path);
+                if ask {
+                    self.host = None;
+                    crate::preview::ask_yes(ui, rect, &e.path);
+                } else if self.host.as_ref().is_none_or(|hst| hst.path != e.path) {
                     self.before.take(self.host.take());
                     let main = crate::system::main_window();
                     if !main.is_null() {
@@ -201,7 +221,8 @@ impl Viewer {
                     }
                 }
                 ui.add_space(6.0);
-            } else if !is_text {
+            } else if !is_text && !(packed && !crate::imaging::is_image(&e.path)) {
+                // (no picture for other files in an archive: the wheel turned without end)
                 let px = (w * ui.ctx().pixels_per_point()).clamp(64.0, 768.0) as u32;
                 let px = px.next_power_of_two().min(1024);
                 match thumbs.get(&e.path, px, mtime_key(e.modified)) {
@@ -216,6 +237,8 @@ impl Viewer {
                         }
                         ui.vertical_centered(|ui| ui.image(egui::load::SizedTexture::new(id, s)));
                     }
+                    // no picture will come: no wheel without end
+                    None if thumbs.none(&e.path, px, mtime_key(e.modified)) => {}
                     None => {
                         ui.add_space(8.0);
                         ui.vertical_centered(|ui| ui.add(egui::Spinner::new()));
@@ -295,12 +318,23 @@ impl Viewer {
                 if !fresh {
                     self.cache = read_bg(&mut self.text_rx, e, load_text).map(|t| (e.path.clone(), e.modified, t));
                 }
-                match self.cache.as_ref().map(|c| &c.2) {
+                match self.cache.as_mut().map(|c| &mut c.2) {
                     None => {
                         ui.weak(crate::pane::READING.t());
                     }
-                    Some(Text::Shown(s, cut)) => {
-                        ui.add(egui::Label::new(RichText::new(s.as_str()).monospace().size(12.5)).wrap());
+                    Some(Text::Shown { text, cut, page, raw, by_hand }) => {
+                        if !raw.is_empty() {
+                            let clicked = crate::textenc::button(ui, *page, *by_hand);
+                            if let Some(to) = crate::textenc::change(clicked, &e.path, *page, *by_hand) {
+                                let auto = crate::textenc::decode(raw, crate::textenc::of_console(&e.path)).filter(|_| to.is_none());
+                                (*text, *page) = match (auto, to) {
+                                    (Some(d), _) => (d.text, d.page),
+                                    (_, p) => (crate::textenc::read(raw, p.unwrap_or(*page)), p.unwrap_or(*page)),
+                                };
+                                *by_hand = to.is_some();
+                            }
+                        }
+                        ui.add(egui::Label::new(RichText::new(text.as_str()).monospace().size(12.5)).wrap());
                         if *cut {
                             ui.weak(crate::tr!("… показано перші {}", fmt_size(MAX_TEXT)));
                         }
@@ -315,6 +349,19 @@ impl Viewer {
             }
         });
         save
+    }
+
+    /// Whether the file is inside of an archive (asked once per file: it looks at the drive).
+    /// Reads the file anew: there is a password now.
+    pub fn forget(&mut self) {
+        (self.cache, self.own, self.text_rx) = (None, None, None);
+    }
+
+    fn packed(&mut self, p: &Path) -> bool {
+        if self.arc.as_ref().is_none_or(|a| a.0 != p) {
+            self.arc = Some((p.to_path_buf(), crate::archive::virtual_parts(p).is_some()));
+        }
+        self.arc.as_ref().is_some_and(|a| a.1)
     }
 
     /// At the end of a frame: remove the handler's window if it was not shown (the pane is hidden, another file).
@@ -401,33 +448,33 @@ fn group_digits(n: u64) -> String {
 }
 
 fn load_text(p: &Path) -> Text {
-    let mut f = match std::fs::File::open(p) {
-        Ok(f) => f,
-        Err(e) => return Text::Failed(crate::model::io_err(&e)),
-    };
     let mut buf = Vec::new();
-    if let Err(e) = f.by_ref().take(MAX_TEXT + 1).read_to_end(&mut buf) {
-        return Text::Failed(crate::model::io_err(&e));
+    // a file in an archive has no place on the drive: “path not found” until 0.58
+    if let Some((arc, inner)) = crate::archive::virtual_parts(p) {
+        // it is unpacked into memory as a whole
+        if crate::archive::size_of(&arc, &inner).is_some_and(|n| n > 64 << 20) {
+            return Text::Failed(crate::i18n::t("Файл завеликий для перегляду.").into());
+        }
+        match crate::archive::read_bytes(&arc, &inner) {
+            Ok(b) => buf = b,
+            Err(e) => return Text::Failed(e),
+        }
+    } else {
+        let read = std::fs::File::open(p).and_then(|f| f.take(MAX_TEXT + 1).read_to_end(&mut buf));
+        if let Err(e) = read {
+            return Text::Failed(crate::model::io_err(&e));
+        }
     }
     let cut = buf.len() as u64 > MAX_TEXT;
     buf.truncate(MAX_TEXT as usize);
-    // UTF-16 with a BOM
-    if buf.starts_with(&[0xFF, 0xFE]) {
-        let u: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        return Text::Shown(String::from_utf16_lossy(&u), cut);
+    // cut in the middle of a letter it would not be UTF-8 any more
+    if let Err(e) = std::str::from_utf8(&buf) {
+        if cut && e.error_len().is_none() {
+            buf.truncate(e.valid_up_to());
+        }
     }
-    if buf.starts_with(&[0xFE, 0xFF]) {
-        let u: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return Text::Shown(String::from_utf16_lossy(&u), cut);
-    }
-    let body = buf.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buf);
-    if body.iter().take(8192).filter(|&&b| b == 0).count() > 0 {
-        return Text::Binary;
-    }
-    match std::str::from_utf8(body) {
-        Ok(s) => Text::Shown(s.to_string(), cut),
-        // UTF-8 cut in the middle of a character is still UTF-8
-        Err(e) if cut && e.valid_up_to() + 4 >= body.len() => Text::Shown(String::from_utf8_lossy(body).into_owned(), cut),
-        Err(_) => Text::Shown(crate::win::decode_ansi(body), cut),
+    match crate::textenc::decode(&buf, crate::textenc::of_console(p)) {
+        Some(d) => Text::Shown { text: d.text, cut, page: d.page, raw: if d.guessed { buf } else { Vec::new() }, by_hand: false },
+        None => Text::Binary,
     }
 }

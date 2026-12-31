@@ -61,7 +61,7 @@ const fn default_labels() -> [(&'static str, Color32); 7] {
 
 /// The current labels: name and colour (the defaults unless changed in the settings).
 pub fn labels() -> [(&'static str, Color32); 7] {
-    *CUR_LABELS.read().unwrap()
+    *CUR_LABELS.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Apply own definitions (an empty name — the default). The strings are “leaked” on purpose: they change rarely, and
@@ -72,7 +72,7 @@ pub fn set_labels(defs: &[(String, [u8; 3])]) {
         let name: &'static str = if n.trim().is_empty() { LABELS[i].0.id() } else { Box::leak(n.trim().to_string().into_boxed_str()) };
         v[i] = (name, Color32::from_rgb(c[0], c[1], c[2]));
     }
-    *CUR_LABELS.write().unwrap() = v;
+    *CUR_LABELS.write().unwrap_or_else(|e| e.into_inner()) = v;
 }
 
 /// Number of a label by its name (the current or the default one — so that old filters do not break after a
@@ -95,9 +95,28 @@ pub fn read_label_stream(p: &Path) -> Option<u8> {
     (1..=LABELS.len() as u8).contains(&l).then_some(l)
 }
 
+pub fn write_labels(files: &[PathBuf], l: u8) {
+    files.iter().filter(|f| std::fs::symlink_metadata(f).is_ok()).for_each(|f| write_label_stream(f, l));
+}
+
+/// Labels of files on a drive that may take its time: one thread, one after another, or an older label could come last.
+pub fn write_labels_later(files: Vec<PathBuf>, l: u8) {
+    type Todo = std::sync::mpsc::Sender<(Vec<PathBuf>, u8)>;
+    static TODO: std::sync::OnceLock<std::sync::Mutex<Todo>> = std::sync::OnceLock::new();
+    if files.is_empty() {
+        return;
+    }
+    let todo = TODO.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(Vec<PathBuf>, u8)>();
+        std::thread::spawn(move || rx.iter().for_each(|(v, l)| write_labels(&v, l)));
+        std::sync::Mutex::new(tx)
+    });
+    let _ = todo.lock().unwrap_or_else(|e| e.into_inner()).send((files, l));
+}
+
 /// Write (0 — remove) the label into the stream; the modification time of the file is restored, so that
 /// synchronization and backups do not take the file for changed. Errors (FAT, read-only, network) are ignored.
-pub fn write_label_stream(p: &Path, l: u8) {
+fn write_label_stream(p: &Path, l: u8) {
     use std::os::windows::fs::OpenOptionsExt;
     let md = std::fs::metadata(p).ok();
     let r = if l == 0 { std::fs::remove_file(label_stream(p)).map(|_| ()) } else { std::fs::write(label_stream(p), l.to_string()) };
@@ -625,6 +644,7 @@ pub fn export_rows(entries: &[&Entry]) -> Vec<[String; 7]> {
 /// CSV for Excel (UTF-8 with a BOM, the separator is “;”).
 pub fn write_csv(path: &Path, rows: &[[String; 7]]) -> Result<(), String> {
     let esc = |s: &str| {
+        let s = &*crate::jobs::no_formula(s);
         if s.contains([';', '"', '\n']) {
             format!("\"{}\"", s.replace('"', "\"\""))
         } else {
@@ -640,7 +660,7 @@ pub fn write_csv(path: &Path, rows: &[[String; 7]]) -> Result<(), String> {
 }
 
 pub fn to_tsv(rows: &[[String; 7]]) -> String {
-    rows.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\r\n")
+    rows.iter().map(|r| r.iter().map(|c| crate::jobs::no_formula(c)).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\r\n")
 }
 
 #[cfg(test)]

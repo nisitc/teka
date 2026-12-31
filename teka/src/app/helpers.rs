@@ -4,6 +4,21 @@
 use super::*;
 
 impl App {
+    /// The pane in use: the window that had the focus last (`ui_win`), its active pane and the tab open there. Between
+    /// the windows only: while a second window is drawn, its state lies in the fields of `App`.
+    fn used_pane(&self) -> (u32, usize, &Tab) {
+        match self.wins.iter().find(|w| w.id == self.ui_win) {
+            Some(w) => (w.id, w.active, w.panes[w.active].tab()),
+            None => (0, self.active, self.tab(self.active)),
+        }
+    }
+
+    /// Whether the user has moved since `drop_hover_sizes`: the pane they are in now needs its sizes.
+    pub(super) fn has_moved(&self) -> bool {
+        let (w, p, t) = self.used_pane();
+        self.place.as_ref().is_some_and(|x| (x.1, x.2) != (w, p) || x.3 != t.loc)
+    }
+
     /// Give the background thread the folders whose sizes are needed.
     pub(super) fn request_sizes(&mut self) {
         if !self.sizes_dirty {
@@ -15,20 +30,15 @@ impl App {
         if self.folder_sizes {
             let local = self.nav.sizes_local;
             let mut fixed: std::collections::HashMap<String, bool> = Default::default();
-            let mut vis: Vec<&Tab> = self.visible_panes().into_iter().map(|p| self.tab(p)).collect();
-            for w in self.wins.iter().chain(self.parked.iter()) {
-                vis.extend(w.visible().into_iter().map(|p| w.panes[p].tab()));
-            }
-            for t in vis {
-                for e in t.entries.iter().filter(|e| e.is_dir && e.dir_size.is_none()) {
-                    if local {
-                        let root = e.path.components().next().map(|c| c.as_os_str().to_string_lossy().to_uppercase()).unwrap_or_default();
-                        if !*fixed.entry(root).or_insert_with(|| crate::win::is_fixed_drive(&e.path)) {
-                            continue;
-                        }
+            // only the pane in use (0.57.2): the other one waits for its turn and keeps what is counted already
+            for e in self.used_pane().2.entries.iter().filter(|e| e.is_dir && e.dir_size.is_none()) {
+                if local {
+                    let root = e.path.components().next().map(|c| c.as_os_str().to_string_lossy().to_uppercase()).unwrap_or_default();
+                    if !*fixed.entry(root).or_insert_with(|| crate::win::is_fixed_drive(&e.path)) {
+                        continue;
                     }
-                    want.push(e.path.clone());
                 }
+                want.push(e.path.clone());
             }
         }
         self.sizes.set_wanted(want);
@@ -61,7 +71,8 @@ impl App {
     /// The user went to another window, pane, tab or folder — remove the sizes counted under the pointer: while the
     /// user was elsewhere, the folder may have got more files, and the number would stay old.
     pub(super) fn drop_hover_sizes(&mut self, ctx: &egui::Context) {
-        let here = (ctx.input(|i| i.focused), self.cur_win(), self.active, self.tab(self.active).loc.clone());
+        let (w, p, t) = self.used_pane();
+        let here = (ctx.input(|i| i.focused), w, p, t.loc.clone());
         if self.place.as_ref() == Some(&here) {
             return;
         }
@@ -106,6 +117,8 @@ impl App {
                 let k = k.to_string();
                 self.formats.update(&k, &fmt);
             }
+            // the columns of these places are their own: folders opened later in this tab must not get them
+            None if matches!(tab.loc, Loc::Recycle | Loc::Search(..) | Loc::Collection(_) | Loc::Network(_)) => {}
             None => tab.sticky = fmt,
         }
         tab.resort();
@@ -120,7 +133,7 @@ impl App {
         let old = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let t = text.trim();
         let bad = t.is_empty() || t.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
-        if bad || ext(&old).is_none() || ext(&old) == ext(t) || path.is_dir() {
+        if bad || ext(&old).is_none() || ext(&old) == ext(t) || win::stands(&path) == Some(win::Kind::Dir) {
             return self.rename_typed(path, text);
         }
         let text = crate::tr!("Після зміни розширення файл може не відкриватися.\nПерейменувати «{}» на «{}»?", old, t);
@@ -132,12 +145,15 @@ impl App {
     pub(super) fn rename_typed(&mut self, path: PathBuf, text: String) -> bool {
         let local = !crate::ftp::is_ftp_path(&path);
         let before = self.status.take();
-        let name = text.trim().to_string();
+        let (name, from) = (text.trim().to_string(), path.clone());
         let ok = self.rename_one(path.clone(), text);
         let bad = name.is_empty() || name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
-        if !ok && local && !bad && !path.with_file_name(&name).exists() && self.ask_busy(path, name) {
+        if !ok && local && !bad && win::stands(&path.with_file_name(&name)) == Some(win::Kind::Nothing) && self.ask_busy(path, name.clone()) {
             self.status = before; // the window says it
             return true;
+        }
+        if let Some(w) = self.props.as_mut().filter(|_| local) {
+            w.renamed(&from, &from.with_file_name(&name));
         }
         ok
     }
@@ -152,7 +168,7 @@ impl App {
             // FTP servers replace a file with this name without a word
             let full = path.to_string_lossy().into_owned();
             let (dir, old) = full.rsplit_once('/').unwrap_or((full.as_str(), ""));
-            if t != old && !self.taken(std::slice::from_ref(&PathBuf::from(&t)), Path::new(dir)).is_empty() {
+            if t != old && self.taken(std::slice::from_ref(&PathBuf::from(&t)), Path::new(dir)).is_none_or(|v| !v.is_empty()) {
                 self.status(crate::tr!("«{}» уже існує", t));
                 return false;
             }
@@ -168,11 +184,17 @@ impl App {
         if new == path {
             return true;
         }
+        if !self.answers(&path) {
+            return false;
+        }
         let path_was = path.clone();
         match win::rename_new(&path, &new) {
             Ok(()) => {
                 self.jobs.record(crate::tr!("Перейменування «{old_name}» → «{t}»", old_name, t), Some(Undo::Rename(vec![(new.clone(), path)])));
-                self.follow_rename(&path_was, &new);
+                self.follow_names(&[(new.clone(), path_was.clone())]);
+                if let Some(w) = &mut self.props {
+                    w.renamed(&path_was, &new);
+                }
                 self.select_new(new);
                 true
             }
@@ -183,17 +205,38 @@ impl App {
         }
     }
 
-    /// Tabs that stand in a renamed folder or inside it go on under the new name (until 0.54 they said “Could not open the
-    /// folder”).
-    fn follow_rename(&mut self, old: &Path, new: &Path) {
-        for p in all_panes!(self) {
-            for t in &mut p.tabs {
-                let Loc::Dir(d) = &t.loc else { continue };
-                if let Ok(rest) = d.strip_prefix(old) {
-                    t.loc = Loc::Dir(if rest.as_os_str().is_empty() { new.to_path_buf() } else { new.join(rest) });
-                    t.loaded = false;
+    /// What Teka remembers by the path goes along with renamed files, (new, old) as `rename::execute` gives them: tabs that stand in a
+    /// renamed folder, collections, labels and status icons (until 0.59 a file renamed in a collection fell out of it, and its label
+    /// was gone).
+    pub(super) fn follow_names(&mut self, done: &[(PathBuf, PathBuf)]) {
+        if done.is_empty() {
+            return;
+        }
+        let moves = crate::rename::Moves::new(done);
+        let now = |p: &Path| moves.now(p);
+        for t in all_panes!(self).flat_map(|p| p.tabs.iter_mut()) {
+            if let Some(n) = t.loc.dir().and_then(now).filter(|_| matches!(t.loc, Loc::Dir(_))) {
+                (t.loc, t.loaded) = (Loc::Dir(n), false);
+            }
+        }
+        let mut any = false;
+        for c in &mut self.collections {
+            let mut here = false;
+            for p in &mut c.paths {
+                if let Some(n) = now(Path::new(p)) {
+                    (*p, here) = (n.to_string_lossy().into_owned(), true);
                 }
             }
+            if here {
+                // a file deleted long ago may have had this name
+                let mut seen = HashSet::new();
+                c.paths.retain(|p| seen.insert(p.to_lowercase()));
+                any = true;
+            }
+        }
+        any |= move_keys(&mut self.labels, done) | move_keys(&mut self.status_marks, done);
+        if any {
+            self.save_config();
         }
     }
 
@@ -264,7 +307,7 @@ impl App {
                     None
                 };
                 match target {
-                    Some(t) if win::is_dir_quick(&t).unwrap_or_else(|| t.is_dir()) => self.panes[1 - k].tab_mut().navigate(Loc::Dir(t)),
+                    Some(t) if win::is_dir_quick(&t).unwrap_or_else(|| win::stands(&t) == Some(win::Kind::Dir)) => self.panes[1 - k].tab_mut().navigate(Loc::Dir(t)),
                     Some(t) => self.status(crate::tr!("Пов'язана панель: немає теки «{}»", t.display())),
                     None => {}
                 }

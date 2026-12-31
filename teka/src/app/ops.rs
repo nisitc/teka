@@ -90,14 +90,39 @@ impl App {
 
     /// `run_op` for files that are on disk already.
     fn run_op_new(&mut self, op: FileOp, paths: Vec<PathBuf>, dest: Option<PathBuf>) {
+        if op != FileOp::Copy && self.in_archive(&paths) {
+            return;
+        }
+        // files of a collection may lie in several archives: only one can be unpacked at a time
+        if op == FileOp::Copy {
+            let from: HashSet<Option<PathBuf>> = paths.iter().map(|p| if crate::ftp::is_ftp_path(p) { None } else { crate::archive::holder(p) }).collect();
+            if from.len() > 1 {
+                return self.status(crate::i18n::t("Вибране лежить у різних архівах. Копіюйте файли кожного архіву окремо."));
+            }
+        }
+        // the password first: the names in the folder are looked at after it
+        if let (FileOp::Copy, Some(d)) = (op, &dest) {
+            if let Some(zip) = Some(&paths[0]).filter(|p| !crate::ftp::is_ftp_path(p) && !crate::ftp::is_ftp_path(d)).and_then(|p| crate::archive::holder(p)) {
+                let inner: Vec<String> = paths.iter().map(|p| crate::archive::inner_of(&zip, p)).collect();
+                if self.waits_for_key(&zip, &inner, AfterKey::Op(op, paths.clone(), dest.clone())) {
+                    return;
+                }
+            }
+        }
         // the copy engine asks about every file that exists; archives and servers go past it and replaced silently (until
         // 0.54), so the question is asked here
         if let Some(d) = dest.as_ref().filter(|_| matches!(op, FileOp::Copy | FileOp::Move)) {
             let ftp = |p: &Path| crate::ftp::is_ftp_path(p);
-            let archive = || paths[0].ancestors().skip(1).any(|a| a.is_file() && crate::archive::is_archive(a));
+            let archive = || crate::archive::holder(&paths[0]).is_some();
             if ftp(&paths[0]) != ftp(d) || !ftp(d) && !ftp(&paths[0]) && archive() {
-                let names: Vec<PathBuf> = paths.iter().filter_map(|p| p.file_name()).map(PathBuf::from).collect();
-                let taken = self.taken(&names, d);
+                // (what comes from a server may get another name here)
+                let names: Vec<PathBuf> = if ftp(&paths[0]) && !ftp(d) {
+                    let all: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                    crate::ftp::local_tops(&all.iter().map(|s| &s[..]).collect::<Vec<_>>()).into_iter().map(PathBuf::from).collect()
+                } else {
+                    paths.iter().filter_map(|p| p.file_name()).map(PathBuf::from).collect()
+                };
+                let Some(taken) = self.taken(&names, d) else { return };
                 if !taken.is_empty() {
                     self.ask_replace(&taken, d, ConfirmThen::Replace(op, paths, d.clone()));
                     return;
@@ -147,11 +172,47 @@ impl App {
         self.all_tabs().any(|t| t.loaded && matches!(&t.loc, Loc::Ftp(b, path) if format!("{b}{path}").trim_end_matches('/') == want))
     }
 
-    /// Those of the names that the folder already has; for a folder on a server — by the list on the screen.
-    pub(super) fn taken(&self, names: &[PathBuf], dir: &Path) -> Vec<PathBuf> {
-        if !crate::ftp::is_ftp_path(dir) {
-            return names.iter().filter(|n| std::fs::symlink_metadata(dir.join(n)).is_ok()).cloned().collect();
+    /// Those of the files that lie on a drive (not in an archive, not on a server); `None` — the drive does not answer, which is said: a
+    /// part of the selection must not go on as if it were all of it.
+    pub(super) fn on_drive(&mut self, v: Vec<PathBuf>) -> Option<Vec<PathBuf>> {
+        let mut out = Vec::new();
+        for f in v {
+            match win::stands(&f) {
+                Some(win::Kind::Nothing) => {}
+                Some(_) => out.push(f),
+                None => {
+                    self.status(crate::tr!("«{}» не відповідає", f.display()));
+                    return None;
+                }
+            }
         }
+        Some(out)
+    }
+
+    /// Whether the drive of this path answers; if it does not, it is said. Before single actions done in the window thread.
+    pub(super) fn answers(&mut self, p: &Path) -> bool {
+        let yes = win::stands(p).is_some();
+        if !yes {
+            self.status(crate::tr!("«{}» не відповідає", p.display()));
+        }
+        yes
+    }
+
+    /// Those of the names that the folder already has; for a folder on a server — by the list on the screen.
+    /// `None` — the drive does not answer, and without knowing it nothing may be replaced; it has been said.
+    pub(super) fn taken(&mut self, names: &[PathBuf], dir: &Path) -> Option<Vec<PathBuf>> {
+        if crate::ftp::is_ftp_path(dir) {
+            return Some(self.taken_there(names, dir));
+        }
+        let (v, d) = (names.to_vec(), dir.to_path_buf());
+        let r = if win::is_slow_path(dir) { win::quick_in(dir, win::ANSWER_WAIT, move || there_already(&v, &d)).flatten() } else { there_already(&v, &d) };
+        if r.is_none() {
+            self.status(crate::tr!("«{}» не відповідає", dir.display()));
+        }
+        r
+    }
+
+    fn taken_there(&self, names: &[PathBuf], dir: &Path) -> Vec<PathBuf> {
         let want = dir.to_string_lossy().trim_end_matches('/').to_string();
         let there: std::collections::HashSet<&str> = self
             .all_tabs()
@@ -161,19 +222,158 @@ impl App {
         names.iter().filter(|n| there.contains(n.to_string_lossy().as_ref())).cloned().collect()
     }
 
+    /// Items inside an archive can only be opened and extracted: `true` — they are such, and it has been said. Asked before any
+    /// question: until 0.58.1 “Delete” asked about the Recycle Bin first and refused after the answer.
+    pub(super) fn in_archive(&mut self, paths: &[PathBuf]) -> bool {
+        // (in a collection or among results they lie beside ordinary files: then nothing is done to a part of them)
+        let yes = paths.iter().any(|p| !crate::ftp::is_ftp_path(p) && crate::archive::holder(p).is_some());
+        if yes {
+            self.status(crate::i18n::t("Архів відкрито лише для читання: можна відкривати й розпаковувати"));
+        }
+        yes
+    }
+
     pub(super) fn ask_replace(&mut self, taken: &[PathBuf], dir: &Path, then: ConfirmThen) {
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string());
         let mut text = crate::tr!("У теці «{}» вже є {what}. Замінити?", name, what_of(taken));
+        if taken.len() > 1 {
+            text += &format!("\n{}", some_names(taken, 6, "\n"));
+        }
         // before the answer, not after it
         if crate::ftp::is_ftp_path(dir) {
             text += &format!("\n{}", crate::i18n::t("На сервері Кошика немає: старі файли повернути не вийде."));
         } else {
-            let lost: Vec<PathBuf> = taken.iter().map(|n| dir.join(n)).filter(|p| win::no_way_back(p).is_some()).collect();
+            let lost: Vec<PathBuf> = win::lost_of(&taken.iter().map(|n| dir.join(n)).collect::<Vec<_>>());
             if !lost.is_empty() {
-                text += &format!("\n{}", crate::tr!("Повернути не вийде, бо Кошик їх не прийме: {}", what_of(&lost)));
+                text += &format!("\n{}", crate::tr!("Повернути не вийде, бо Кошик їх не прийме: {}", if lost.len() == taken.len() { what_of(&lost) } else { some_names(&lost, 4, ", ") }));
             }
         }
         self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Файл уже існує").into(), text, danger: true, then });
+    }
+
+    /// On a server a thousand names take their time: beside the window.
+    pub(super) fn start_renaming(&mut self, plan: Vec<(PathBuf, PathBuf)>, close: bool, undo: bool) {
+        if self.renaming.is_some() {
+            return;
+        }
+        if let Some(Dialog::BatchRename(br)) = &mut self.dialog {
+            br.busy = true;
+        }
+        self.renaming = Some((win::Late::read(move || crate::rename::execute(&plan)), close, undo));
+        self.poll_renaming();
+    }
+
+    /// Opens the print window. `owner` — the window it belongs to, `viewer` — whether that is a viewer, and not a window with panes.
+    pub(super) fn start_printing(&mut self, what: crate::print::What, owner: isize, viewer: bool, ctx: &egui::Context) {
+        let from = viewer.then_some(owner);
+        if self.printing.is_some() {
+            self.print_says(from, crate::i18n::t("Друк уже триває"));
+            return;
+        }
+        let owner = if owner == 0 { crate::print::owner() } else { owner };
+        // (one that is open is for something else: it makes room)
+        self.print_win = Some(crate::printwin::PrintWin::new(what, owner, from, ctx.clone()));
+    }
+
+    pub(super) fn show_print_win(&mut self, ctx: &egui::Context) {
+        let Some(w) = &mut self.print_win else { return };
+        let Some(end) = w.show(ctx) else { return };
+        let viewer = w.viewer;
+        self.print_win = None;
+        if let Some(job) = end {
+            // (it may be over before this line: what it says is compared with nothing yet)
+            self.printing = Some(Printing { said: crate::print::State::Asking, job, viewer, stopping: false });
+        }
+    }
+
+    /// Said in the viewer that has asked, or in the window with the panes.
+    fn print_says(&mut self, viewer: Option<isize>, s: &str) {
+        if !viewer.is_some_and(|h| self.imgviews.iter_mut().any(|v| v.told(h, s))) {
+            self.status(s);
+        }
+    }
+
+    pub(super) fn poll_printing(&mut self) {
+        let Some(p) = &mut self.printing else { return };
+        let (now, viewer, stopping) = (p.job.state(), p.viewer, p.stopping);
+        // said once: every frame it would cover the message of something else
+        if p.said == now {
+            return;
+        }
+        p.said = now.clone();
+        let s = match now {
+            crate::print::State::Asking => return,
+            crate::print::State::Ready => crate::i18n::t("Готую до друку…").to_string(),
+            // (how many pages a long document has is known only at its end)
+            crate::print::State::Page(..) if stopping => return,
+            crate::print::State::Page(n, 0) if n > 1 => crate::tr!("Друк: сторінка {}", n),
+            // a short list is ready before anybody has read this
+            crate::print::State::Page(n, all) if all > 20 && (n == 1 || n % 10 == 0) => crate::tr!("Друк: сторінка {} з {}", n, all),
+            crate::print::State::Page(..) => return,
+            crate::print::State::Done(r) => {
+                self.printing = None;
+                if matches!(&self.dialog, Some(Dialog::Confirm { then: ConfirmThen::StopPrint, .. })) {
+                    self.dialog = None;
+                }
+                crate::print::told(&r)
+            }
+        };
+        self.print_says(viewer, &s);
+    }
+
+    /// Something is on its way to the printer (the open window of Windows alone holds nothing up).
+    pub(super) fn prints(&self) -> bool {
+        self.printing.as_ref().is_some_and(|p| matches!(p.job.state(), crate::print::State::Ready | crate::print::State::Page(..)))
+    }
+
+    /// What is said then is what has come of it: the last page may be out already. A printer that does not answer is let go at the
+    /// second time.
+    pub(super) fn stop_printing(&mut self) {
+        if let Some(p) = &mut self.printing {
+            p.job.stop();
+            if std::mem::replace(&mut p.stopping, true) {
+                self.printing = None;
+                self.status(crate::i18n::t("Друк скасовано"));
+            } else {
+                self.status(crate::i18n::t("Скасовую друк…"));
+            }
+        }
+    }
+
+    pub(super) fn poll_renaming(&mut self) {
+        let Some((late, close, back)) = &mut self.renaming else { return };
+        let (Some((done, wrong)), close, back) = (late.get().map(std::mem::take), *close, *back) else { return };
+        self.renaming = None;
+        self.follow_names(&done);
+        // (the user may have closed that window and opened another one)
+        let ours = match &mut self.dialog {
+            Some(Dialog::BatchRename(br)) => std::mem::take(&mut br.busy),
+            _ => false,
+        };
+        if !done.is_empty() {
+            let what = plural(done.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
+            if back {
+                // in the log — as a separate action: Ctrl+Z brings the new names back
+                self.jobs.record(crate::tr!("Відміна пакетного перейменування: {what}", what), Some(Undo::Rename(done.clone())));
+            } else {
+                self.status(crate::tr!("Перейменовано: {what} (Ctrl+Z — скасувати)", what));
+                self.jobs.record(crate::tr!("Пакетне перейменування: {what}", what), Some(Undo::Rename(done.clone())));
+            }
+            if let Some(Dialog::BatchRename(br)) = self.dialog.as_mut().filter(|_| ours) {
+                if back {
+                    br.undone(&done);
+                } else {
+                    br.applied(done);
+                }
+            }
+        }
+        if let Some(e) = wrong {
+            self.status(e);
+        }
+        if close && ours {
+            self.dialog = None;
+        }
+        self.reload_all();
     }
 
     /// In background mode, too, this really closes Teka.
@@ -190,12 +390,19 @@ impl App {
         }
         let now = crate::copier::current();
         // a question of the copy is on the screen already and would cover this one
-        let asking = now.as_ref().is_some_and(|c| c.conflict.lock().unwrap().is_some() || c.failure.lock().unwrap().is_some());
-        if asking || now.is_none() && self.jobs.busy() == 0 {
+        let asking = now.as_ref().is_some_and(|c| c.conflict.lock().unwrap_or_else(|e| e.into_inner()).is_some() || c.failure.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+        if asking || now.is_none() && self.jobs.busy() == 0 && self.renaming.is_none() && !self.prints() {
             return false;
         }
-        let what = self.jobs.running_title().unwrap_or_else(|| now.map(|c| c.title().to_string()).unwrap_or_default());
-        let text = crate::tr!("Ще триває: {}.\nЯкщо закрити «Теку» зараз, робота зупиниться на півдорозі: файли, до яких не дійшла черга, лишаться як є.", what);
+        let now_kind = now.as_ref().map(|c| c.kind);
+        let what = self.jobs.running_title().or_else(|| self.renaming.as_ref().map(|_| crate::i18n::t("Пакетне перейменування").to_string())).unwrap_or_else(|| now.map(|c| c.title().to_string()).unwrap_or_default());
+        let text = if what.is_empty() && self.prints() {
+            crate::i18n::t("Друк ще триває.\nЯкщо закрити «Теку» зараз, вийдуть не всі сторінки.").to_string()
+        } else if now_kind == Some(crate::copier::Kind::Extract) {
+            crate::tr!("Ще триває: {}.\nЯкщо закрити «Теку» зараз, уже розпаковане буде прибрано, а ваші файли лишаться як є.", what)
+        } else {
+            crate::tr!("Ще триває: {}.\nЯкщо закрити «Теку» зараз, робота зупиниться на півдорозі: файли, до яких не дійшла черга, лишаться як є.", what)
+        };
         self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Закрити «Теку»").into(), text, danger: true, then: ConfirmThen::Quit });
         true
     }
@@ -207,35 +414,37 @@ impl App {
 
     /// Undo a log entry; when it would throw away files changed since then, it asks first.
     pub(super) fn undo_entry(&mut self, i: usize, sure: bool) {
+        // it is not in the log yet: the action before it would be taken back
+        if self.renaming.is_some() {
+            return self.status(crate::i18n::t("Спершу закінчіть або скасуйте те, що зараз триває"));
+        }
         let c = if sure { crate::jobs::Checked { all: true, ..Default::default() } } else { self.jobs.check(i) };
         let (changed, away) = (c.changed, c.away);
         // the user has deleted the originals since then: what the undo takes away is all there is
-        let mut last = (!c.last.is_empty()).then(|| crate::tr!("Це останній примірник, бо оригіналу вже немає або він тепер інший: {}", what_of(&c.last)));
+        let mut last = (!c.last.is_empty()).then(|| crate::tr!("Це останній примірник, бо оригіналу вже немає або він тепер інший: {}", named(&c.last)));
         if !c.all {
             let more = crate::i18n::t("Перевірено не все: файлів дуже багато або диск відповідає повільно. Серед них можуть бути змінені файли й останні примірники.");
             last = Some(last.map_or(more.to_string(), |l| format!("{l}\n\n{more}")));
         }
         if !away.is_empty() || !c.bin && !sure {
-            let first = if c.bin { crate::tr!("Кошик не прийме {}: видалити назавжди?\nЦе не можна відмінити.", what_of(&away)) } else { crate::i18n::t("Кошик може не прийняти цих файлів, тоді вони зникнуть назавжди.").to_string() };
+            let first = if c.bin { crate::tr!("Кошик не прийме {}: видалити назавжди?\nЦе не можна відмінити.", named(&away)) } else { crate::i18n::t("Кошик може не прийняти цих файлів, тоді вони зникнуть назавжди.").to_string() };
             let mut text = format!("{}\n{first}", self.jobs.title(i));
             if !changed.is_empty() {
-                text += &format!("\n{}", crate::tr!("Відтоді змінено: {}", what_of(&changed)));
+                text += &format!("\n{}", crate::tr!("Відтоді змінено: {}", named(&changed)));
             }
             if let Some(l) = last {
                 text += &format!("\n\n{l}");
             }
-            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text, danger: true, then: ConfirmThen::UndoForGood(i) });
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text, danger: true, then: ConfirmThen::UndoForGood(self.jobs.id(i)) });
             return;
         }
         if !changed.is_empty() {
-            let names: Vec<String> = changed.iter().take(6).map(|p| p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())).collect();
-            let more = if changed.len() > names.len() { format!(" … +{}", changed.len() - names.len()) } else { String::new() };
-            let text = format!("{}\n", self.jobs.title(i)) + crate::tr!("Відтоді змінено: {}. Скасування прибере їх у Кошик разом зі змінами.", format!("{}{more}", names.join(", "))).as_str() + last.map_or_else(String::new, |l| format!("\n\n{l}")).as_str();
-            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text, danger: true, then: ConfirmThen::Undo(i) });
+            let text = format!("{}\n", self.jobs.title(i)) + crate::tr!("Відтоді змінено: {}. Скасування прибере їх у Кошик разом зі змінами.", some_names(&changed, 6, ", ")).as_str() + last.map_or_else(String::new, |l| format!("\n\n{l}")).as_str();
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text, danger: true, then: ConfirmThen::Undo(self.jobs.id(i)) });
             return;
         }
         if let Some(l) = last {
-            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text: format!("{}\n{l}", self.jobs.title(i)), danger: true, then: ConfirmThen::Undo(i) });
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text: format!("{}\n{l}", self.jobs.title(i)), danger: true, then: ConfirmThen::Undo(self.jobs.id(i)) });
             return;
         }
         self.undoing = self.jobs.undo(i);
@@ -249,7 +458,7 @@ impl App {
     pub(super) fn run_op_sure(&mut self, op: FileOp, paths: Vec<PathBuf>, dest: Option<PathBuf>) {
         // FTP: downloading, uploading, deleting
         if crate::ftp::is_ftp_path(&paths[0]) {
-            let dirs: std::collections::HashSet<PathBuf> = self.tab(self.active).entries.iter().filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
+            let dirs: std::collections::HashSet<PathBuf> = self.all_tabs().filter(|t| matches!(t.loc, Loc::Ftp(..))).flat_map(|t| t.entries.iter()).filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
             let items: Vec<(PathBuf, bool)> = paths.iter().map(|p| (p.clone(), dirs.contains(p))).collect();
             let what = plural(items.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
             match (op, dest) {
@@ -283,14 +492,14 @@ impl App {
             return;
         }
         // items inside an archive can only be extracted (copied)
-        if let Some(zip) = paths[0].ancestors().skip(1).find(|a| a.is_file() && crate::archive::is_archive(a)).map(Path::to_path_buf) {
+        if let Some(zip) = crate::archive::holder(&paths[0]) {
             match (op, dest) {
                 (FileOp::Copy, Some(d)) => {
                     let inner: Vec<String> = paths.iter().map(|p| crate::archive::inner_of(&zip, p)).collect();
                     let what = plural(inner.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
                     self.jobs.submit(crate::tr!("Розпакування {what} з архіву", what), move || crate::archive::extract(&zip, &inner, &d));
                 }
-                _ => self.status(crate::i18n::t("Архів відкрито лише для читання: можна відкривати й розпаковувати")),
+                _ => drop(self.in_archive(&paths)),
             }
             return;
         }
@@ -328,13 +537,142 @@ impl App {
         self.submit_op(op, paths, dest);
     }
 
+    /// `true` — a password is asked for first, or it is being found out whether one is needed; `then` goes on after that by itself.
+    pub(super) fn waits_for_key(&mut self, arc: &Path, inner: &[String], then: AfterKey) -> bool {
+        if !crate::arckey::listed(arc) {
+            let a = arc.to_path_buf();
+            self.arc_look.push((win::Late::read(move || crate::arckey::look(&a)), arc.to_path_buf(), inner.to_vec(), then));
+            return true;
+        }
+        let wants = crate::arckey::wants(arc, inner);
+        if wants {
+            self.ask_key(arc.to_path_buf(), None, then);
+        }
+        wants
+    }
+
+    pub(super) fn ask_key(&mut self, arc: PathBuf, file: Option<PathBuf>, then: AfterKey) {
+        // the file it is for: another one of this archive may have another password
+        let file = match &then {
+            AfterKey::Open(.., p) => Some(p.clone()),
+            AfterKey::Op(_, v, _) => v.first().cloned(),
+            _ => file,
+        };
+        let file = file.map(|f| crate::archive::inner_of(&arc, &f));
+        // (also the same question for another archive, if something waits for it)
+        if self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::ArcKey { arc: a, then, .. } if *a == arc || matches!(then, AfterKey::Nothing))) {
+            // what is typed in another window must not go away
+            self.status(crate::arckey::need());
+        } else if crate::archive::takes_password(&arc) {
+            self.dialog = Some(Dialog::ArcKey { arc, file, text: String::new(), first: true, then, busy: false, wrong: None });
+        } else {
+            self.status(crate::i18n::t("Щоб відкрити такий архів із паролем, потрібен 7-Zip або NanaZip"));
+        }
+    }
+
+    fn go_on(&mut self, then: AfterKey) {
+        match then {
+            AfterKey::Nothing => {}
+            // (the pane may be somewhere else by now)
+            AfterKey::Open(w, i, arc, p) => {
+                if w != self.cur_win() {
+                    // it goes on when that window is drawn
+                    self.arc_open.push((w, i, arc, p));
+                } else if matches!(&self.tab(i).loc, Loc::Archive(z, _) if *z == arc) && self.tab(i).entries.iter().any(|e| e.path == p) {
+                    self.actions.push(Action::Open(i, p, false));
+                }
+            }
+            // from the beginning: the names in the folder are looked at now, not before the password
+            AfterKey::Op(op, paths, dest) => self.run_op_new(op, paths, dest),
+            AfterKey::All(zip, other) => self.extract_start(zip, other),
+        }
+    }
+
+    /// Items of this window that waited for a password.
+    pub(super) fn open_waiting(&mut self) {
+        let w = self.cur_win();
+        for o in std::mem::take(&mut self.arc_open) {
+            // (this window is not among `wins` while it is drawn)
+            if o.0 == w { self.go_on(AfterKey::Open(o.0, o.1, o.2, o.3)) } else if o.0 != 0 && (w != 0 || self.wins.iter().any(|x| x.id == o.0)) { self.arc_open.push(o) }
+        }
+    }
+
+    pub(super) fn poll_arckey(&mut self) {
+        let ready: Vec<bool> = self.arc_look.iter_mut().map(|l| l.0.get().is_some()).collect();
+        for i in (0..ready.len()).filter(|i| ready[*i]).rev() {
+            let (_, arc, inner, then) = self.arc_look.remove(i);
+            if crate::arckey::wants(&arc, &inner) { self.ask_key(arc, None, then) } else { self.go_on(then) }
+        }
+        let Some((late, arc, stop)) = &mut self.arc_try else { return };
+        // (the user may have closed that window and opened another one)
+        let ours = matches!(&self.dialog, Some(Dialog::ArcKey { arc: a, busy: true, .. }) if a == arc);
+        if !ours {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let (Some(r), arc) = (late.get().cloned(), arc.clone()) else { return };
+        self.arc_try = None;
+        match r {
+            Ok(()) => {
+                self.thumbs.forget(&arc);
+                self.viewer.forget();
+                for t in all_panes!(self).flat_map(|p| p.tabs.iter_mut()).filter(|t| t.error.is_some() && matches!(&t.loc, Loc::Archive(z, _) if *z == arc)) {
+                    t.loaded = false;
+                }
+                if ours {
+                    if let Some(Dialog::ArcKey { then, .. }) = self.dialog.take() {
+                        self.go_on(then);
+                    }
+                }
+            }
+            Err(e) => {
+                if let Some(Dialog::ArcKey { busy, wrong, first, .. }) = self.dialog.as_mut().filter(|_| ours) {
+                    (*busy, *wrong, *first) = (false, Some(e), true);
+                }
+            }
+        }
+    }
+
+    /// Extracts a whole archive: into `other`, or into a new folder beside it.
+    pub(super) fn extract_start(&mut self, zip: PathBuf, other: Option<PathBuf>) {
+        if self.waits_for_key(&zip, &[], AfterKey::All(zip.clone(), other.clone())) {
+            return;
+        }
+        if let Some(dest) = other {
+            // the names are read in the background: 7-Zip or a slow drive would stop the window
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (z, to) = (zip.clone(), dest.clone());
+            std::thread::spawn(move || {
+                let names = crate::archive::items(&z).ok().map(|v| {
+                    let mut tops: Vec<PathBuf> = v.iter().filter_map(|it| it.0.split('/').next()).map(|n| PathBuf::from(crate::archive::for_windows(n))).collect();
+                    tops.sort();
+                    tops.dedup();
+                    there_already(&tops, &to)
+                });
+                let _ = tx.send(names);
+                crate::win::wake();
+            });
+            self.extract_wait = Some((rx, zip, dest));
+            return;
+        }
+        let stem = zip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| crate::i18n::t("архів").into());
+        // without an answer nothing is unpacked: the folder may be there, and its files would be replaced unasked
+        let Some(dest) = win::free_name(|n| zip.with_file_name(if n == 1 { stem.clone() } else { format!("{stem} ({n})") })) else {
+            return self.status(crate::tr!("«{}» не відповідає", zip.display()));
+        };
+        self.extract_all(zip, dest, false);
+    }
+
     /// The whole archive into `dest`; a folder made for it (not the other pane) goes to the Recycle Bin on “Undo”.
     pub(super) fn extract_all(&mut self, zip: PathBuf, dest: PathBuf, to_other: bool) {
         let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.jobs.submit(crate::tr!("Розпакування «{name}»", name), move || {
             std::fs::create_dir_all(&dest).map_err(|e| io_err(&e))?;
             let created_dir = dest.read_dir().map(|mut r| r.next().is_none()).unwrap_or(false);
-            let u = crate::archive::extract(&zip, &[], &dest)?;
+            let u = crate::archive::extract(&zip, &[], &dest).inspect_err(|_| {
+                if created_dir && !to_other {
+                    let _ = std::fs::remove_dir(&dest); // made for this archive, only an empty one goes
+                }
+            })?;
             Ok(if created_dir && !to_other { crate::jobs::Undo::made(vec![dest], &[zip]) } else { u })
         });
     }
@@ -350,14 +688,15 @@ impl App {
         };
         let Some((_, zip, dest)) = self.extract_wait.take() else { return };
         match names {
-            Some(v) => {
-                let taken = self.taken(&v, &dest);
+            Some(None) => self.status(crate::tr!("«{}» не відповідає", dest.display())),
+            Some(Some(taken)) => {
                 if taken.is_empty() {
                     self.extract_all(zip, dest, true);
                 } else {
                     self.ask_replace(&taken, &dest, ConfirmThen::ReplaceAll(zip, dest.clone()));
                 }
             }
+            // (which of the names are there already has been found out beside the window too)
             // extracting would fail the same way, or replace what nobody was asked about
             None => self.status(crate::i18n::t("Архів пошкоджено — прочитати його не вдалося")),
         }
@@ -373,6 +712,9 @@ impl App {
     /// Every deletion the user asks for goes through here, wherever the item stood (the list, the tree, the path bar): to the
     /// Recycle Bin after the question if the settings want it; for good — Windows itself always asks.
     pub(super) fn delete_paths(&mut self, paths: Vec<PathBuf>, perm: bool) {
+        if self.in_archive(&paths) || !paths.iter().any(|p| crate::ftp::is_ftp_path(p)) && !win::one_of_each(&paths).iter().all(|p| self.answers(p)) {
+            return;
+        }
         if !perm && self.nav.confirm_recycle && !paths.is_empty() {
             let (text, danger) = recycle_question(&paths);
             self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Кошик").into(), text, danger, then: ConfirmThen::Recycle(paths) });
@@ -383,6 +725,9 @@ impl App {
 
     /// To the Recycle Bin without a question, unless something would be gone for good.
     pub(super) fn recycle_now(&mut self, paths: Vec<PathBuf>) {
+        if self.in_archive(&paths) {
+            return;
+        }
         match recycle_question(&paths) {
             (text, true) => self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Кошик").into(), text, danger: true, then: ConfirmThen::Recycle(paths) }),
             _ => self.run_op(FileOp::Recycle, paths, None),
@@ -421,7 +766,7 @@ impl App {
                 }
                 let undo = if steps.len() > 1 { Some(Undo::Steps(steps)) } else { steps.pop() };
                 if r.is_err() {
-                    *crate::copier::PART.lock().unwrap() = undo.clone();
+                    *crate::copier::PART.lock().unwrap_or_else(|e| e.into_inner()) = undo.clone();
                 }
                 r.map(|_| undo)
             }),
@@ -431,7 +776,7 @@ impl App {
                 let gone: Vec<PathBuf> = had.into_iter().filter(|p| std::fs::symlink_metadata(p).is_err()).collect();
                 let undo = (!gone.is_empty()).then_some(Undo::Gone(gone));
                 if r.is_err() {
-                    *crate::copier::PART.lock().unwrap() = undo.clone();
+                    *crate::copier::PART.lock().unwrap_or_else(|e| e.into_inner()) = undo.clone();
                 }
                 r.map(|_| undo)
             }),
@@ -508,7 +853,11 @@ impl App {
                     t.push_str(".zip");
                 }
                 let out = dir.join(&t);
-                if bad(text.trim()) || out.exists() {
+                if !bad(text.trim()) && !self.answers(&out) {
+                    self.dialog = Some(Dialog::ZipName { text, first: true, files, dir });
+                    return;
+                }
+                if bad(text.trim()) || win::stands(&out) != Some(win::Kind::Nothing) {
                     self.status(if bad(text.trim()) { crate::i18n::t("Назва не може бути порожньою чи містити \\ / : * ? \" < > |").to_string() } else { crate::tr!("«{}» уже є в цій теці", t) });
                     self.dialog = Some(Dialog::ZipName { text, first: true, files, dir });
                     return;
@@ -532,6 +881,7 @@ impl App {
                             for tab in &mut pane.tabs {
                                 if tab.loc == Loc::Collection(old.clone()) {
                                     tab.loc = Loc::Collection(t.clone());
+                                    tab.loaded = false;
                                 }
                             }
                         }
@@ -554,6 +904,10 @@ impl App {
                 }
                 if crate::ftp::is_ftp_path(&dir) {
                     self.jobs.submit_net(crate::tr!("Нова тека «{t}» на сервері", t), move || crate::ftp::mkdir(&dir, &t).map(|_| None));
+                    return;
+                }
+                if !self.answers(&dir) {
+                    self.dialog = Some(Dialog::NewFolder { dir, text, first: true });
                     return;
                 }
                 let new = dir.join(&t);
@@ -652,7 +1006,21 @@ impl App {
                 let to = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
                 self.jobs.submit(crate::tr!("{} з фільтром → «{to}»", if mv { crate::i18n::t("Переміщення") } else { crate::i18n::t("Копіювання") }, to), move || {
                     let (items, unread) = f.collect(&sel, &dest)?;
-                    crate::copyfilter::run(items, mv, unread)
+                    // the folders made on the way: the undo took the files back and left them empty
+                    let mut made: Vec<PathBuf> = Vec::new();
+                    for d in items.iter().filter(|_| mv).flat_map(|(_, to)| to.ancestors().take_while(|a| *a != dest.as_path() && a.starts_with(&dest))) {
+                        if !made.iter().any(|m| m == d) && win::gone(d) {
+                            made.push(d.to_path_buf());
+                        }
+                    }
+                    let add = |u: Undo| if made.is_empty() { u } else { Undo::Steps(vec![u, Undo::Empty(made)]) };
+                    let r = crate::copyfilter::run(items, mv, unread);
+                    if r.is_err() {
+                        let mut part = crate::copier::PART.lock().unwrap_or_else(|e| e.into_inner());
+                        *part = part.take().map(add);
+                        return r;
+                    }
+                    r.map(|u| u.map(add))
                 });
             }
             Some(Dialog::Convert(files, c)) if c.suffix.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) => {
@@ -713,6 +1081,8 @@ impl App {
                         let n = e.name.to_lowercase();
                         pats.is_empty() || pats.iter().any(|pt| if pt.contains(['*', '?']) { wild_match(&n, pt) } else { n.contains(pt.as_str()) })
                     })
+                    // (a file of a silent server has no size yet: 0 is not its size)
+                    .filter(|e| (min.is_none() && max.is_none()) || e.attrs & crate::model::ATTR_UNKNOWN == 0)
                     .filter(|e| (min.is_none() && max.is_none()) || (!e.is_dir && min.is_none_or(|m| e.size >= m) && max.is_none_or(|m| e.size <= m)))
                     .filter(|e| newer.is_none_or(|t| e.modified.is_some_and(|m| m >= t)))
                     .filter(|e| older.is_none_or(|t| e.modified.is_some_and(|m| m < t)))
@@ -733,6 +1103,13 @@ impl App {
                 if let Some((site, _, _)) = crate::ftp::parse(&base) {
                     self.jobs.submit_net(crate::tr!("Довіра серверу {}", site.host), move || crate::sftp::trust(&site, &fp).map(|_| None));
                 }
+            }
+            Some(Dialog::ArcKey { arc, file, text, then, .. }) => {
+                let (a, t, f) = (arc.clone(), text.clone(), file.clone());
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let s = stop.clone();
+                self.arc_try = Some((win::Late::read(move || crate::arckey::try_key(&a, &t, f.as_deref(), &s)), arc.clone(), stop));
+                self.dialog = Some(Dialog::ArcKey { arc, file, text, first: false, then, busy: true, wrong: None });
             }
             Some(Dialog::FtpPassword { base, text, save, .. }) => {
                 crate::ftp::remember_password(&base, &text, save);

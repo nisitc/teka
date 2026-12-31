@@ -161,6 +161,8 @@ pub enum Row {
 #[derive(Clone, Default)]
 pub struct SearchInfo {
     pub running: bool,
+    /// Ended by the user: not everything was looked through.
+    pub stopped: bool,
     pub dirs: u64,
     pub error: Option<String>,
 }
@@ -177,6 +179,8 @@ static NEXT_UID: AtomicU64 = AtomicU64::new(1);
 pub struct Tab {
     pub uid: u64,
     pub loc: Loc,
+    /// A part of the list is here and the rest is still being read (`App::remote_ready`).
+    pub reading: bool,
     /// A locked tab (🔒): moving to another folder opens a new tab.
     pub locked: bool,
     /// Own label of the tab (empty — the folder name).
@@ -240,6 +244,7 @@ impl Tab {
         Tab {
             uid: NEXT_UID.fetch_add(1, Ordering::Relaxed),
             loc,
+            reading: false,
             locked: false,
             label: String::new(),
             color: 0,
@@ -257,7 +262,7 @@ impl Tab {
             cursor: None,
             anchor: None,
             filter: String::new(),
-            sticky: fmt.clone(),
+            sticky: fmt.clone().plain(),
             fmt,
             fmt_src: FmtSource::Tab,
             fmt_pending: true,
@@ -289,6 +294,9 @@ impl Tab {
     }
 
     fn reset(&mut self) {
+        self.reading = false;
+        // a format saved for the folder left behind: changes made at the next place went into it
+        self.fmt_src = FmtSource::Tab;
         self.selected.clear();
         self.cursor = None;
         self.anchor = None;
@@ -579,6 +587,12 @@ impl Tab {
             self.cursor
                 .iter()
                 .filter(|c| self.loc.is_virtual() || self.loc.dir().is_some_and(|d| c.starts_with(d)))
+                // not what a filter or a closed group hides: “Delete” would take a file nobody sees
+                .filter(|c| {
+                    // (asked in every frame: comparing the texts is many times faster than the paths)
+                    let at = self.entries.iter().position(|e| e.path.as_os_str() == c.as_os_str());
+                    at.is_none_or(|i| self.view.contains(&i))
+                })
                 .cloned()
                 .collect()
         } else {
@@ -595,17 +609,25 @@ impl Tab {
 
 /// A full match with the pattern `*`/`?` (ignoring case — pass it in lowercase).
 pub fn wild_match(name: &str, pat: &str) -> bool {
-    fn m(n: &[char], p: &[char]) -> bool {
-        match p.first() {
-            None => n.is_empty(),
-            Some('*') => (0..=n.len()).any(|i| m(&n[i..], &p[1..])),
-            Some('?') => !n.is_empty() && m(&n[1..], &p[1..]),
-            Some(c) => n.first() == Some(c) && m(&n[1..], &p[1..]),
-        }
-    }
     let n: Vec<char> = name.chars().collect();
     let p: Vec<char> = pat.chars().collect();
-    m(&n, &p)
+    // only the last “*” may have to take more: “*a*a*a*b” must not try all the ways there are
+    let (mut i, mut k, mut star) = (0, 0, None);
+    while i < n.len() {
+        match p.get(k) {
+            Some('*') => {
+                star = Some((k, i));
+                k += 1;
+            }
+            Some(c) if *c == '?' || *c == n[i] => (i, k) = (i + 1, k + 1),
+            _ => {
+                let Some((s, at)) = star else { return false };
+                star = Some((s, at + 1));
+                (i, k) = (at + 1, s + 1);
+            }
+        }
+    }
+    p[k..].iter().all(|c| *c == '*')
 }
 
 /// A filter: with `*`/`?` — a full match, without them — a substring; several are separated by “;”, as everywhere in Teka.
@@ -646,7 +668,7 @@ pub fn network_format(mut f: FolderFormat) -> FolderFormat {
 }
 
 pub fn search_format(mut f: FolderFormat) -> FolderFormat {
-    f.cols = vec![SortKey::Name, SortKey::Location, SortKey::Size, SortKey::Type, SortKey::Modified];
+    f.cols = crate::format::SEARCH_COLS.to_vec();
     f.group = GroupKey::None;
     f.view = crate::format::ViewMode::Details;
     f
@@ -726,6 +748,35 @@ impl Pane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many “*” do not take ages (`*a*a*a…b` tried every way there is).
+    #[test]
+    fn wild_names() {
+        for (n, p, yes) in [("photo.jpg", "*.jpg", true), ("photo.jpg", "p*o.*", true), ("photo.jpg", "p?oto.jpg", true), ("photo.jpg", "*.png", false), ("", "*", true), ("", "?", false), ("a", "", false), ("aXbXc", "a*b*c", true), ("abab", "*ab", true), ("ab", "ab*?", false), ("звіт.txt", "зв?т*", true)] {
+            assert_eq!(wild_match(n, p), yes, "{n} {p}");
+        }
+        let t = std::time::Instant::now();
+        assert!(!wild_match(&"a".repeat(250), &("*a".repeat(40) + "b")));
+        assert!(t.elapsed().as_millis() < 500);
+    }
+
+    /// What a filter hides is not the selection.
+    #[test]
+    fn a_hidden_file_is_not_chosen() {
+        let mut t = Tab::new(Loc::Dir(PathBuf::from("C:\\x")), FolderFormat::default());
+        for n in ["a.txt", "b.txt"] {
+            let mut e = Entry::blank();
+            (e.name, e.skey, e.path) = (n.into(), crate::win::sort_key(n), PathBuf::from("C:\\x").join(n));
+            t.entries.push(e);
+        }
+        t.resort();
+        t.cursor = Some(PathBuf::from("C:\\x\\a.txt"));
+        assert_eq!(t.selection().len(), 1);
+        t.filter = "b".into();
+        t.resort();
+        assert_eq!(t.view_paths().count(), 1);
+        assert!(t.selection().is_empty());
+    }
 
     #[test]
     fn stacks_stay_together() {

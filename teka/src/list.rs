@@ -30,6 +30,8 @@ struct Ev {
     manual: bool,
     /// Start of a rubber-band selection (the screen point of the press) — this frame.
     lasso_press: Option<egui::Pos2>,
+    /// The heights of the titles of the columns and of the groups: the room beside them is not an empty spot.
+    heads: Vec<egui::Rangef>,
 }
 
 // ---------------------------------------------------------------- rubber-band selection
@@ -279,7 +281,10 @@ fn details(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx, ev: &mut Ev) {
                 h.col(|_| {});
             }
             for k in &cols {
-                h.col(|ui| header_cell(ui, pi, *k, &fmt, cx, &mut resize, &mut autofit, header_menu));
+                h.col(|ui| {
+                    ev.heads.push(ui.max_rect().y_range());
+                    header_cell(ui, pi, *k, &fmt, cx, &mut resize, &mut autofit, header_menu)
+                });
             }
         })
         .body(|mut body| {
@@ -305,6 +310,7 @@ fn details(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx, ev: &mut Ev) {
                         }
                         // painted by hand: a name for screen readers and for the checks
                         row.response().widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_str()));
+                        ev.heads.push(row.response().rect.y_range());
                         if row.response().clicked() {
                             cx.actions.push(Action::ToggleGroup(pi, label.clone()));
                         }
@@ -358,7 +364,7 @@ fn details(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx, ev: &mut Ev) {
                             row.col(|ui| {
                                 if *k != SortKey::Name {
                                     if crate::columns::is_lazy(*k) && e.extra_val(*k).is_none() && !virt && crate::columns::applies(*k, e.is_dir) {
-                                        cx.col_req.push((e.path.clone(), *k));
+                                        cx.col_req.push((e.path.clone(), *k, (e.size, e.modified)));
                                     }
                                     return cell(ui, *k, e, cx.sizes, root.as_deref(), cx.list_bright);
                                 }
@@ -766,58 +772,31 @@ pub fn columns_menus(ui: &mut Ui, pi: usize, fmt: &FolderFormat, a: &mut Vec<Act
     mi(ui, a, k!("Забути збережений формат"), "", Action::FormatForget(pi));
 }
 
-/// Text of a cell (as `cell` shows it) — for fitting the width.
-/// Printing the list (0.27): an HTML page with the tab's columns that opens the browser's print dialog itself (“Save
-/// as PDF” is there too). `only` — only these files (the selected ones), empty — all visible ones.
-pub fn print_html(tab: &crate::pane::Tab, sizes: &DirSizes, only: &std::collections::HashSet<std::path::PathBuf>) -> (String, usize) {
+/// What is printed (`print.rs`): the tab's columns. `only` — only these files (the selected ones), empty — all visible ones.
+pub fn print_table(tab: &crate::pane::Tab, sizes: &DirSizes, only: &std::collections::HashSet<std::path::PathBuf>) -> crate::print::Table {
     let root = match &tab.loc {
         Loc::Search(s, _) => Some(s.root.clone()),
         _ => None,
     };
     let mut cols = vec![SortKey::Name];
     cols.extend(tab.fmt.cols.iter().copied().filter(|k| *k != SortKey::Name && *k != SortKey::Manual));
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let mut rows = String::new();
-    let mut n = 0;
-    for e in tab.view_paths().filter(|e| only.is_empty() || only.contains(&e.path)) {
-        n += 1;
-        rows.push_str("<tr>");
-        for k in &cols {
-            let mut t = cell_text(*k, e, sizes, root.as_deref());
-            if *k == SortKey::Name && e.is_dir {
-                t = format!("📁 {t}");
-            }
-            let right = matches!(k, SortKey::Size | SortKey::SizeOnDisk | SortKey::DirCount);
-            rows.push_str(&format!("<td{}>{}</td>", if right { " class=r" } else { "" }, esc(&t)));
-        }
-        rows.push_str("</tr>\n");
-    }
-    let head: String = cols.iter().map(|k| format!("<th>{}</th>", esc(k.title()))).collect();
-    let title = tab.loc.full();
-    let when = crate::model::fmt_time(Some(std::time::SystemTime::now()));
+    let rows: Vec<_> = tab
+        .view_paths()
+        .filter(|e| only.is_empty() || only.contains(&e.path))
+        .map(|e| (e.is_dir, cols.iter().map(|k| cell_text(*k, e, sizes, root.as_deref()).trim_start().to_string()).collect::<Vec<_>>()))
+        .collect();
+    let n = rows.len();
     let what = if only.is_empty() { crate::tr!("елементів: {n}", n) } else { crate::tr!("виділено: {n}", n) };
-    let html = format!(
-        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><title>{t} — {app}</title>
-<style>
-body{{font:13px "Segoe UI",sans-serif;margin:18px;color:#111}}
-h1{{font-size:16px;margin:0 0 2px}} .m{{color:#666;margin-bottom:10px}}
-table{{border-collapse:collapse;width:100%}} th,td{{padding:3px 8px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}}
-th{{border-bottom:2px solid #888;background:#f2f2f2}} td.r{{text-align:right;white-space:nowrap}}
-@media print{{body{{margin:0}} th{{-webkit-print-color-adjust:exact;print-color-adjust:exact}}}}
-</style></head><body>
-<h1>{t}</h1><div class="m">{w} · {when}</div>
-<table><thead><tr>{head}</tr></thead><tbody>
-{rows}</tbody></table>
-<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),300));</script>
-</body></html>"#,
-        t = esc(&title),
-        w = esc(&what),
-        lang = crate::i18n::code(),
-        app = crate::i18n::app_name(),
-    );
-    (html, n)
+    crate::print::Table {
+        title: tab.loc.full(),
+        note: format!("{what} · {}", crate::model::fmt_time(Some(std::time::SystemTime::now()))),
+        heads: cols.iter().map(|k| (k.title().to_string(), matches!(k, SortKey::Size | SortKey::SizeOnDisk | SortKey::DirCount))).collect(),
+        rows,
+        plain: false,
+    }
 }
 
+/// Text of a cell (as `cell` shows it) — for fitting the width.
 fn cell_text(k: SortKey, e: &Entry, sizes: &DirSizes, root: Option<&Path>) -> String {
     match k {
         SortKey::Name => e.name.clone(),
@@ -1384,6 +1363,16 @@ fn finish(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx, dir: &Path, ev: Ev
             if !pl.paths.contains(&target) && (pl.from != pi || ev.drop_dir.is_some() || moved) {
                 cx.actions.extend(pl.drop_into(&target, ctx.input(|i| i.modifiers)));
             }
+        }
+    }
+    if bg.clicked() && cx.empty_dbl_up {
+        // egui counts clicks by time and place alone: the first of the two may have closed a menu over the list, or
+        // opened a folder. Both have to be on an empty spot of this list
+        let (id, now) = (bg.id.with(("empty-click", ctx.viewport_id())), ctx.input(|i| i.time));
+        let empty = bg.interact_pointer_pos().is_some_and(|p| !ev.heads.iter().any(|h| h.contains(p.y)));
+        let before = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(id, f64::MIN), if empty { now } else { f64::MIN }));
+        if bg.double_clicked() && empty && now - before < 0.6 {
+            cx.actions.push(Action::Up(pi));
         }
     }
     if bg.clicked() {

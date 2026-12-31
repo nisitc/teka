@@ -77,7 +77,8 @@ impl Office {
         if keys {
             v.keys(ui);
         }
-        match v {
+        // what is painted comes out of a file of anybody: a fault there must not close Teka
+        let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match v {
             Shown::Doc(d) => {
                 d.ui(ui, &c);
                 // the address comes from the file: only pages of the internet are opened
@@ -89,8 +90,8 @@ impl Office {
                 b.keys = keys;
                 b.ui(ui, &c);
             }
-        }
-        None
+        }));
+        painted.is_err().then_some(Why::Damaged)
     }
 
     pub fn zoom(&self) -> Option<f32> {
@@ -139,6 +140,11 @@ impl Shown {
             }
         }
     }
+}
+
+/// The document once more, for the printer; the error in words.
+pub fn for_print(path: PathBuf, bytes: Option<Vec<u8>>, book: bool) -> Result<Shown, String> {
+    load(path, bytes, book).map_err(|e| crate::docview::office_fault(e).unwrap_or_else(|| crate::i18n::t("Немає чого друкувати").into()))
 }
 
 fn load(path: PathBuf, bytes: Option<Vec<u8>>, book: bool) -> Result<Shown, Why> {
@@ -233,7 +239,7 @@ fn words() -> view::Words {
 }
 
 /// Paper and ink: white as in Word, or the dark look of the documents.
-fn colors(dark: bool) -> view::Colors {
+pub fn colors(dark: bool) -> view::Colors {
     let g = Color32::from_gray;
     let pl = crate::theme::pal();
     let bold = egui::FontFamily::Name(crate::docview::BOLD.into());

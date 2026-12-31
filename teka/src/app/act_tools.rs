@@ -20,23 +20,19 @@ impl App {
                     self.quit(ctx);
                 }
             }
+            // a printer that does not answer would hold the printing for ever
+            Action::PrintList if self.prints() => self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Друк").into(), text: crate::i18n::t("Попередній друк ще триває. Скасувати його?").into(), danger: false, then: ConfirmThen::StopPrint }),
+            Action::PrintList if self.printing.is_some() => self.status(crate::i18n::t("Вікно друку вже відкрите")),
             Action::PrintList => {
                 let t = self.tab(p);
                 // several selected — only those, otherwise the whole visible list
                 let only = if t.selected.len() > 1 { t.selected.clone() } else { Default::default() };
-                let (html, n) = crate::list::print_html(t, &self.sizes, &only);
-                let path = std::env::temp_dir().join("teka-print.html");
-                match std::fs::write(&path, html) {
-                    Ok(()) => match win::open(&path) {
-                        Ok(()) => self.status(crate::tr!("Список ({n}) відкрито для друку в браузері — там же «Зберегти як PDF»", n)),
-                        Err(e) => self.status(e),
-                    },
-                    Err(e) => self.status(crate::tr!("Не вдалося підготувати друк: {}", crate::model::io_err(&e))),
-                }
+                let table = crate::list::print_table(t, &self.sizes, &only);
+                self.start_printing(crate::print::What::List(table), crate::print::owner(), false, ctx);
             }
             Action::OpenSyncTask(i) => {
                 if let Some(t) = self.sync_tasks.get(i).cloned() {
-                    if t.left.is_dir() && t.right.is_dir() {
+                    if [&t.left, &t.right].iter().all(|d| win::look(d).is_none_or(|k| k == win::Kind::Dir)) {
                         self.sync = Some(SyncWin::from_task(&t, self.filters.clone(), ctx));
                     } else {
                         self.status(crate::tr!("Завдання «{}»: теку не знайдено", t.name));
@@ -57,7 +53,7 @@ impl App {
                     }
                 } else if let Some(k) = id.strip_prefix("m:") {
                     // an item of a built-in menu: the next build of the menu will give the action
-                    menubar::request_item(k);
+                    menubar::request_item(k, ctx.viewport_id());
                     ctx.request_repaint();
                 } else if let Some(l) = id.strip_prefix("c:") {
                     if let Some(i) = self.custom.iter().position(|c| c.label == l) {
@@ -296,7 +292,8 @@ impl App {
                 }
             }
             Action::StartConvert => {
-                let files: Vec<PathBuf> = self.sel().into_iter().filter(|f| crate::imaging::is_photo(f) && f.exists()).collect();
+                let files: Vec<PathBuf> = self.sel().into_iter().filter(|f| crate::imaging::is_photo(f)).collect();
+                let Some(files) = self.on_drive(files) else { return None };
                 if files.is_empty() {
                     self.status(crate::i18n::t("Виберіть зображення (на диску, не в архіві)"));
                 } else {
@@ -349,19 +346,21 @@ impl App {
             }
             Action::OpenInExplorer => {
                 let target = self.cur_dir(p).map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| "shell:MyComputerFolder".into());
-                win::run_verb("open", "explorer.exe", &format!("\"{target}\""), None);
+                win::run_verb("open", &win::system_program("explorer.exe").to_string_lossy(), &format!("\"{target}\""), None);
             }
             Action::ControlPanel => {
-                win::run_verb("open", "control.exe", "", None);
+                win::run_verb("open", &win::system_program("control.exe").to_string_lossy(), "", None);
             }
             Action::ShellHere { ps, admin } => {
                 let dir = self.cur_dir(p).or_else(|| win::known_folder(&folders::PROFILE)).unwrap_or_else(|| PathBuf::from("C:\\"));
                 let dir = if admin { win::net_address(&dir) } else { dir };
                 let (exe, args) = shell_command(ps, &dir);
-                if !win::run_verb(if admin { "runas" } else { "open" }, exe, &args, Some(&dir)) {
+                if !win::run_verb(if admin { "runas" } else { "open" }, &win::system_program(exe).to_string_lossy(), &args, Some(&dir)) {
                     self.status(crate::i18n::t("Не вдалося запустити оболонку"));
                 }
             }
+            // the restart ends this Teka, and the copy with it
+            Action::RestartAdmin if self.prints() || self.renaming.is_some() || self.jobs.busy() > 0 || crate::copier::current().is_some() => self.status(crate::i18n::t("Спершу закінчіть або скасуйте те, що зараз триває")),
             Action::RestartAdmin => {
                 self.save_config();
                 crate::config::flush();
@@ -369,7 +368,7 @@ impl App {
                 crate::system::restart_as_admin(ctx);
             }
             Action::OpenShell(target) => {
-                win::run_verb("open", "explorer.exe", &target, None);
+                win::run_verb("open", &win::system_program("explorer.exe").to_string_lossy(), &target, None);
             }
             Action::OpenWithApp(path, id) => win::open_with_app(path, id),
             Action::ChooseDefault(path) => win::choose_default_app(path),

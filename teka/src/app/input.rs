@@ -165,8 +165,12 @@ impl App {
         self.actions.push(a);
     }
 
+    pub(super) fn other_dir_bare(&self) -> String {
+        self.cur_dir(1 - self.active).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
     pub(super) fn other_dir_quoted(&self) -> String {
-        self.cur_dir(1 - self.active).map(|d| format!("\"{}\"", d.display())).unwrap_or_default()
+        self.cur_dir(1 - self.active).map(|d| crate::system::quoted(&d.to_string_lossy())).unwrap_or_default()
     }
 
     /// The action for a command from `keys::COMMANDS` (keys and scripts of custom buttons).
@@ -304,7 +308,7 @@ impl App {
             tab.selected.insert(c.clone());
         }
         tab.anchor = Some(c.clone());
-        if !next && c.is_dir() {
+        if !next && win::stands(&c) == Some(win::Kind::Dir) {
             self.sizes.forget([&c]);
             self.manual_sizes.insert(c);
             self.sizes_dirty = true;

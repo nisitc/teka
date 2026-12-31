@@ -2,6 +2,82 @@
 
 English release notes. The release description on GitHub is taken from the “What's new in X.Y” section below, followed by the Ukrainian notes from [DOCS.md](DOCS.md).
 
+### What's new in 0.61
+
+- **Printing from the viewer**: Ctrl+P (or File → Print…, or the menu of the right button on a photo) prints what is open in it. A photo as it is shown: turned, mirrored, only the selected area if there is one. PDF pages, slides, texts with the numbers of their lines, Markdown, and Word and Excel files, also without Office: they are printed as Teka draws them, so the pages of Word may break elsewhere. Of an Excel file one sheet or all of them are printed, as chosen in the window; a wide Markdown table is made smaller, and long lines of code go on in the next one; a row or column bigger than the paper is cut off at its edge. HTML and documents that only another program can show are printed from that program.
+- **A print window with the pages in it**: Ctrl+P shows them as they will come out. At the right are the printer, the pages (“1-5, 8”), copies, orientation, margins, paper, both sides and colour, as far as the printer can do it; under the pages — the number of the page and the zoom. “Printer properties…” opens the settings of its driver, and the print window of Windows is one press away (Ctrl+Shift+P).
+- **The list of files is printed without the browser**: Teka lays out the pages itself: the heads of the columns stand on every page, with the page number at the bottom, and long names go on in the next line.
+- “Microsoft Print to PDF” saves any of this as a PDF. While something is being printed, Teka asks before it closes, and an update waits; Ctrl+P in a pane offers to cancel the printing.
+- **Archives with a password**: Teka asks for it, and then pictures, documents, the panel (F3), thumbnails, extracting, copying to the other pane, printing and the search work as in any other archive. ZIPs with both kinds of encryption (the old one and AES) Teka reads itself, 7z and RAR with 7-Zip or NanaZip, also when the names of the files are locked. Until now such files could not be opened, and nothing said why.
+- The password is tried at once, and a wrong one is told. Teka remembers it until it is closed and does not write it to the drive or into the command line of 7-Zip, where other programs could see it. An archive whose files have different passwords cannot be extracted as a whole yet.
+
+### What's new in 0.60.2
+
+- **Icons of music, programs and archives in a OneDrive folder come at once**: Windows says of their thumbnails “not ready yet” without end, and since 0.60.1 the panel (F3) showed a turning wheel for half a minute. Now the icon is there at once and gives way to the thumbnail if there is one. A photo that takes longer than about four seconds gets its icon meanwhile, too. The wheel no longer turns without end for a damaged PSD, SVG or TGA, a damaged photo in an archive and a file that is gone.
+
+### What's new in 0.60.1
+
+- **Photos are shown instead of the icon of the program that opens them**: in a OneDrive folder Windows makes thumbnails with a delay and gives that icon until then, and Teka kept it. Now a photo on the drive is shown at once, and for one that is only in the cloud Teka waits until its thumbnail is ready, without downloading the file. The same goes for videos and documents: in the panel (F3), the hint, the thumbnails and the properties.
+
+### What's new in 0.60
+
+- **The search looks inside archives**: with “In archives” ticked, Teka also finds text in files inside ZIP, 7z, RAR, TAR and others, not only their names. Conditions about the text in the advanced mode and “Refine” work there too, and so do old encodings. A found file opens like any other (F3, Enter). Files over 64 MB and archives inside archives are not looked into.
+- **An archive that could not be read completely is said**: a damaged one, one with a password, and a .tgz when 7-Zip is installed (it shows only a .tar in it). Such archives used to be passed over without a word.
+- **Columns of the Recycle Bin and of search results stay there**: after a click on a title the tab took “Original location” and “Date deleted” along into ordinary folders. Tabs that already have them get the ordinary columns back. A format saved for a folder is not changed there either. In return, the order chosen in a collection holds until its tab is closed or goes elsewhere.
+- **Files found inside archives are shown in collections**, with their size and date: a search that puts its results into a collection used to hide them. After “Stop” the search says that it was stopped, not finished.
+- **Teka does not freeze when a server or a NAS is off**: what the window asks a drive is now read beside it, and an action that has to know waits a second and a half at most and then says “… does not answer”. This concerns collections, labels given by filters, texts and hex in the viewer, properties, the batch rename, extracting, the backups, the settings and paths typed by hand. The window used to stand still for 20 s and more.
+- **Collections keep files of a server that is off**: they stay in the list by name, without a size and a date, until the server is back (they used to vanish from it). The files of this PC are shown at once and do not wait for the server. “Reading…” at the bottom says that the list is not complete yet.
+- **Labels, status icons and collections go along with renamed files**: with one file, a folder and all that is in it, a batch rename, and with their undoing. A file renamed in a collection used to fall out of it, and its label was gone.
+- **Labels by contents or by properties of Windows** come one after another while the folder is open already, and a file that has not changed is not read again.
+- **The batch rename asks the drive once**, not with every letter you type, and the renaming itself does not hold the window.
+- **Undoing “Move with a filter” leaves no empty folders** where the files had been moved.
+- **An encoding chosen by hand** in the viewer is known to the panel (F3) too, and the other way round, until Teka is closed.
+- **Very short Ukrainian texts** (“ВІ”, “ЖІ”, “тієї”) in the old Windows encoding are read correctly.
+- **The backups window in a narrow window of Teka**: its main button is in view.
+
+### What's new in 0.59
+
+- **Texts in old encodings are read correctly**: Chinese (GBK, Big5), Japanese (Shift-JIS, EUC-JP), Korean, Western and Central European, Greek, Turkish, and old Cyrillic ones (CP866, KOI8-U). Teka finds the encoding by the letters a language uses most. Everything that was not Unicode used to be read in the encoding of your Windows. This works in the viewer, the preview panel (F3), the search for text in files, filters and scripts.
+- **You can choose the encoding yourself** when a file does not say how it was written: the button “Encoding” is in the status bar of the viewer and above the text in the F3 panel (the viewer also has View → Encoding). While the window is open, the choice is remembered for every file.
+- **The libraries for ZIP and for the settings are updated**: vulnerabilities were found in the old ones. They did not affect Teka.
+- **The window no longer flashes white when it opens from the tray**: this happened with “Compatible window output” on while Teka works in the background.
+- **Damaged and forged files do not close Teka**: TGA, PSD and DDS pictures, Word, Excel and PowerPoint documents, archives with huge contents. It used to be enough to select such a file or to see its thumbnail.
+- **A download from a server stays in the folder you have chosen**, whatever the server calls its files, and “README” and “readme” remain two files. A broken download continues only when the file on the server is the same: an unfinished one is now called “name.number.teka-part”.
+- **Files from the internet are marked the way browsers do it**: those downloaded from servers and clouds, and those extracted from an archive with this mark. Windows and Office see it and warn you. Files from a server in your own network come without the mark. A marked document that another program shows opens in the preview only after “Show”.
+- **A file opened from an archive or a server is read-only**: it is a temporary copy, and changes in it used to vanish with it. Now the program itself offers to save them somewhere else.
+- **Undo**: a batch rename comes back also when folders were renamed together with what is in them. If something cannot be brought back, the rest still is. An undo taken out of the queue can be repeated.
+- **Renaming several files does not stop at the first one that cannot be renamed**: the rest get their new names, and Teka says what did not work.
+- **Synchronization refuses two folders of which one lies in the other**: “Mirror” could delete the original itself. A folder that something was moved into after the comparison is not deleted.
+- **Settings do not vanish in a power cut**: the file is replaced only when the new one is written completely.
+- **A settings backup of somebody else does not switch on by itself** event scripts, external decoders and access of other programs: Teka says that it has left them off.
+- **An update and a restart as administrator wait** until copying or other work is finished. The file of an update is checked once more right before it is put in place.
+- **Command prompt, PowerShell and Terminal** open in a folder of any name and are always those of Windows. A name with a space in `{name}` of a custom button is now one argument.
+- **Archives**: the file “nul.txt” and names with a dot at the end are not lost, a ZIP gets its name only when it is ready, and links between folders do not make packing endless. Copying and moving with a filter do not go into such links and say so.
+- **In the window of settings backups “Restore…” and the answer to its question are always in view**, also in a low window: they used to be below the edge.
+- **Small things**: the checksum column counts a changed file anew; “Apply” in the settings does not bring back what was changed outside the window; the menu for files from different folders says why there are no Windows commands; changing and switching off the password of backups warns about those encrypted already; reading a server in another tab is not broken off.
+
+### What's new in 0.58.1
+
+- **The time left and the speed in the progress window no longer tremble**: the numbers are smooth, change twice a second and stay in their places. 7z archives, which tell their progress in whole per cents, have an even speed and graph too. The time is counted by the speed of the last seconds, so a slow start does not make it too long, and while Teka waits for your answer no time is shown.
+- **The progress ring on the toolbar shows the percentage**, and after “Hide” Teka says how to bring the window back: click the ring next to “Help”.
+- **The question “File already exists” names the files**, not only how many there are. So does the question before “Undo” when files have been changed since or are the last copies. A changed copy whose original is still there is no longer called the last one.
+- **Inside an archive “Delete”, “Move”, “Rename” and “Copy with filter…” say at once that it is read-only.** “Delete” used to ask about the Recycle Bin first and refused after the answer.
+- **The language is easy to find in an interface you cannot read**: “Language and scale” in the settings has a globe, and when Teka speaks another language than Windows, the word “Language” too.
+
+### What's new in 0.58
+
+- **The interface in Chinese** (Simplified, 简体中文): Settings → Interface → Language and scale; on a Chinese Windows it is chosen by itself. Translated by novalli1993.
+- **Chinese, Japanese and Korean letters are seen everywhere**: in documents, messages and fields you type into. The font used to be loaded only for names of files, and other texts showed empty boxes. The letters now stand on one line with the Latin ones (novalli1993).
+- **A double click on an empty spot of the list goes up one level** (optional: Settings → File list → Display). Added by novalli1993.
+- **Names in old ZIP archives are read correctly.** When an archive does not say in what encoding its names are, Teka finds it out: Ukrainian, Polish, German, Chinese, Japanese and others.
+- **Extracting has a progress window with “Cancel”**, for ZIP with a pause too. Files are put in place only when they are whole: after “Cancel”, an error or closing Teka nothing half-written stays.
+- **Equal names in an archive are not lost**: README.txt and readme.txt are both extracted, the second one under a new name. A file of yours with that name is not touched.
+- **Archives made by the tar of Windows** show their files at once, not a folder “.”.
+- **The preview pane (F3) shows files from archives**, and when a chosen item is not found in the archive, it is said.
+- **Files from Linux and macOS with a colon in the name** no longer vanish while extracting: “:” becomes “_”.
+- **“Folder sizes” are counted only in the active pane**, the left or the right one: the drive used to be read for both at once. Go to the other pane, and it is the one that counts. What is already counted in the first one stays on the screen, and a folder left half-way is counted on from the same place. If Teka has noticed a change in the inactive pane, the size is counted again when you go there; after changes deep in the subfolders press F5.
+- **The progress window no longer covers questions** such as the one about closing Teka.
+
 ### What's new in 0.57.1
 
 - **“Erase for good…” erases only what you agreed to.** If the job waited in the queue and a new file came into the folder meanwhile, or an old one changed, it is left alone and named.

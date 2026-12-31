@@ -66,7 +66,7 @@ fn net_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context, again:
                     // changed between the reading and the start of the watch, or watched only now: read it once more
                     let late = missing && last.contains(d);
                     if late || std::fs::metadata(d).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(3))) {
-                        changed.lock().unwrap().insert(d.clone());
+                        changed.lock().unwrap_or_else(|e| e.into_inner()).insert(d.clone());
                         ctx.request_repaint_after(Duration::from_millis(50));
                     }
                     cur.insert(d.clone());
@@ -80,7 +80,7 @@ fn net_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context, again:
 
 /// The settings could not be read, or not all of them: say it, and where the copies are.
 fn broken_settings() -> Option<Dialog> {
-    let lost = crate::config::LOST.lock().unwrap().take()?;
+    let lost = crate::config::LOST.lock().unwrap_or_else(|e| e.into_inner()).take()?;
     let text = if lost.is_empty() {
         crate::i18n::t("Файл налаштувань пошкоджено, прочитати його не вдалося. Його збережено поруч як teka-broken-….json. Повернути налаштування можна з резервної копії.").to_string()
     } else {
@@ -91,6 +91,7 @@ fn broken_settings() -> Option<Dialog> {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config, startup: Vec<String>) -> Self {
+        win::this_draws();
         crate::trace::step("App::new: window and OpenGL ready");
         // the entry of the previous run — before this run can make its own
         let crash_report = crate::crashlog::take_new().map(|s| (s, true));
@@ -129,6 +130,7 @@ impl App {
         std::thread::spawn(|| {
             crate::archive::clean_temp(false);
             crate::erase::clean();
+            crate::archive::clean_stages();
         });
         crate::update::set_waker(cc.egui_ctx.clone());
         if cfg.nav.update_check {
@@ -168,7 +170,7 @@ impl App {
         .filter_map(|(n, id)| win::known_folder(id).map(|p| (n.to_string(), p)))
         .collect();
 
-        let deff = cfg.formats.default.clone();
+        let deff = cfg.formats.default.clone().plain();
         let mut panes = panes_from(&cfg);
         if cfg.nav.startup != 0 {
             let loc = if cfg.nav.startup == 1 { Loc::ThisPc } else { home_loc(&cfg.nav) };
@@ -199,6 +201,13 @@ impl App {
             dialog: broken_settings(),
             dialog_err: None,
             holders: None,
+            renaming: None,
+            printing: None,
+            print_win: None,
+            arc_look: Vec::new(),
+            arc_try: None,
+            arc_open: Vec::new(),
+            update_backup: None,
             extract_wait: None,
             receiving: Vec::new(),
             // automatic backups stop when their password cannot be read: this must not go unnoticed
@@ -226,7 +235,7 @@ impl App {
             viewer_monitor: cfg.viewer_monitor,
             sizes: DirSizes::new(cc.egui_ctx.clone()),
             thumbs: Thumbs::new(cc.egui_ctx.clone()),
-            formats: cfg.formats,
+            formats: cfg.formats.healed(),
             folder_sizes: cfg.folder_sizes,
             manual_sizes: HashSet::new(),
             hover_size: None,
@@ -305,8 +314,12 @@ impl App {
             script_item: None,
             rhai_target: None,
             net_lists: Vec::new(),
+            rule_src: Vec::new(),
+            rule_known: Default::default(),
+            rule_reads: Vec::new(),
             label_reads: Vec::new(),
             net_watch,
+            coll_reads: Vec::new(),
             ftp_lists: Vec::new(),
             hotkey,
             tray,
@@ -362,7 +375,7 @@ impl App {
         }
         // tabs and second windows; the OS windows of the former second windows will close, because they are no
         // longer drawn
-        let deff = cfg.formats.default.clone();
+        let deff = cfg.formats.default.clone().plain();
         self.panes = panes_from(&cfg);
         self.wins = if cfg.nav.restore_windows { wins::restore(&cfg.extra_windows, &deff) } else { Vec::new() };
         self.next_win = self.next_win.max(self.wins.len() as u32 + 1000);
@@ -378,7 +391,7 @@ impl App {
         self.labels = cfg.labels;
         self.status_marks = cfg.status_marks;
         self.collections = cfg.collections;
-        self.formats = cfg.formats;
+        self.formats = cfg.formats.healed();
         self.folder_sizes = cfg.folder_sizes;
         self.sizes_dirty = true;
         self.find = {
@@ -591,7 +604,7 @@ impl App {
 /// Tabs of both panes of the main window from the settings (an empty pane — “This PC” / “Downloads”).
 pub(super) fn panes_from(cfg: &Config) -> [Pane; 2] {
     let downloads = win::known_folder(&folders::DOWNLOADS).map(Loc::Dir).unwrap_or(Loc::ThisPc);
-    let deff = cfg.formats.default.clone();
+    let deff = cfg.formats.default.clone().plain();
     let mk = |v: &Vec<String>, fmts: &Vec<FolderFormat>, metas: &Vec<crate::config::TabMeta>, act: usize, default: Loc| {
         let mut tabs: Vec<Tab> = v
             .iter()

@@ -70,8 +70,8 @@ pub enum DocView {
     /// A Windows handler: the file (a temporary copy for archives) and the host window.
     Host { file: PathBuf, host: Option<crate::preview::PreviewHost>, error: Option<String>, still: crate::preview::Still, before: crate::preview::Before },
     /// `rows` — the pieces of a big text (only the visible ones are drawn), empty for a small one; `cut` — the file is
-    /// longer than what is shown.
-    Text { text: String, markdown: bool, lines: usize, rows: Vec<Row>, cut: bool, pics: crate::mdpics::Pics },
+    /// longer than what is shown. `page` — the encoding; `raw` — the bytes when it was only guessed: another one may be chosen.
+    Text { page: u32, raw: Vec<u8>, by_hand: bool, text: String, markdown: bool, lines: usize, rows: Vec<Row>, cut: bool, pics: crate::mdpics::Pics },
     /// Hex view: only the visible rows are read (in chunks of 64 KB).
     Hex { src: HexSrc, size: u64, cache_off: u64, cache: Vec<u8> },
     Error(String),
@@ -94,7 +94,14 @@ pub enum Instead {
 }
 
 /// The file to show: where it is (a temporary copy for an archive) and the content, if already read.
-type Fetched = (PathBuf, Option<Vec<u8>>);
+pub enum Fetched {
+    /// A file of an archive: its copy for other programs and its bytes.
+    Packed(PathBuf, Vec<u8>),
+    /// The beginning of a text on a drive that takes its time.
+    Head(Vec<u8>),
+    /// The length of a file for the hex view.
+    Long(u64),
+}
 
 /// Get a file out of an archive in the background.
 fn fetch(path: &Path, hex: bool, arc: PathBuf, inner: String) -> DocView {
@@ -115,13 +122,16 @@ fn fetch_now(path: &Path, hex: bool, arc: &Path, inner: &str) -> Result<Fetched,
     }
     let b = crate::archive::read_bytes(arc, inner)?;
     if hex {
-        return Ok((path.to_path_buf(), Some(b)));
+        return Ok(Fetched::Packed(path.to_path_buf(), b));
     }
     let dir = crate::archive::temp_dir("teka-view");
     let _ = std::fs::create_dir_all(&dir);
     let f = dir.join(path.file_name().unwrap_or_default());
     let _ = std::fs::write(&f, &b);
-    Ok((f, Some(b)))
+    if crate::propwin::is_blocked(arc) {
+        crate::virtdrop::mark(&f);
+    }
+    Ok(Fetched::Packed(f, b))
 }
 
 /// The source for hex: a file on disk or bytes from an archive.
@@ -136,6 +146,10 @@ const HEX_CHUNK: u64 = 64 << 10;
 pub fn hex(path: &Path) -> DocView {
     match crate::archive::virtual_parts(path) {
         Some((arc, inner)) => fetch(path, true, arc, inner),
+        None if crate::win::is_slow_path(path) => {
+            let p = path.to_path_buf();
+            later(path, true, move || std::fs::metadata(&p).map(|m| Fetched::Long(m.len())).map_err(|e| crate::model::io_err(&e)))
+        }
         None => match std::fs::metadata(path) {
             Ok(m) => DocView::Hex { src: HexSrc::File(path.to_path_buf()), size: m.len(), cache_off: u64::MAX, cache: Vec::new() },
             Err(e) => DocView::Error(crate::model::io_err(&e)),
@@ -171,12 +185,20 @@ fn hex_read<'a>(src: &'a HexSrc, cache_off: &mut u64, cache: &'a mut Vec<u8>, of
                 use std::io::{Seek, SeekFrom};
                 let start = off / HEX_CHUNK * HEX_CHUNK;
                 let want = (off + len - start).div_ceil(HEX_CHUNK) * HEX_CHUNK;
-                cache.clear();
-                if let Ok(mut f) = std::fs::File::open(p) {
-                    if f.seek(SeekFrom::Start(start)).is_ok() {
-                        let _ = f.take(want).read_to_end(cache);
+                let q = p.clone();
+                let read = move || {
+                    let mut b = Vec::new();
+                    if let Ok(mut f) = std::fs::File::open(&q) {
+                        if f.seek(SeekFrom::Start(start)).is_ok() {
+                            let _ = f.take(want).read_to_end(&mut b);
+                        }
                     }
-                }
+                    b
+                };
+                // a server that is silent: empty rows, and they are asked for again when it speaks
+                let got = if crate::win::is_slow_path(p) { crate::win::quick(p, read) } else { Some(read()) };
+                let Some(got) = got else { return &[] };
+                *cache = got;
                 *cache_off = start;
             }
             let a = ((off - *cache_off) as usize).min(cache.len());
@@ -270,38 +292,11 @@ pub fn runs_on_open(p: &Path) -> bool {
     RUN_EXT.contains(&ext_of(p).as_str())
 }
 
-/// Bytes → text (UTF-8, UTF-16 with a BOM, otherwise the Windows encoding); None — a binary file.
-#[cfg(test)]
-pub fn decode_text(b: &[u8]) -> Option<String> {
-    decode_text_cp(b, 0)
-}
-
-/// The same with a code page for text that is not UTF-8: 0 — ANSI (1251), 1 — OEM (866, as the console writes:
-/// .bat/.cmd).
-pub fn decode_text_cp(b: &[u8], cp: u32) -> Option<String> {
-    if b.starts_with(&[0xFF, 0xFE]) {
-        let u: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        return Some(String::from_utf16_lossy(&u));
-    }
-    if b.starts_with(&[0xFE, 0xFF]) {
-        let u: Vec<u16> = b[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return Some(String::from_utf16_lossy(&u));
-    }
-    let body = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
-    if body.iter().take(8192).any(|&c| c == 0) {
-        return None;
-    }
-    Some(match std::str::from_utf8(body) {
-        Ok(s) => s.to_string(),
-        Err(_) => crate::win::decode_cp(body, cp),
-    })
-}
-
 /// `NavPrefs::doc_handler`: a document is opened from many places, also in the background.
 static BY_OTHERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 pub fn set_by_others(groups: &[String]) {
-    *BY_OTHERS.lock().unwrap() = groups.to_vec();
+    *BY_OTHERS.lock().unwrap_or_else(|e| e.into_inner()) = groups.to_vec();
 }
 
 /// Whether Teka can draw the file itself.
@@ -313,7 +308,7 @@ pub fn draws(ext: &str) -> bool {
 pub fn draws_document(path: &Path) -> bool {
     let ext = ext_of(path);
     let group = doc_group(&ext);
-    draws(&ext) && ext != "csv" && matches!(group, "md" | "pdf" | "word" | "excel" | "ppt") && !(BY_OTHERS.lock().unwrap().iter().any(|g| g == group) && crate::preview::handler_clsid(path).is_some())
+    draws(&ext) && ext != "csv" && matches!(group, "md" | "pdf" | "word" | "excel" | "ppt") && !(BY_OTHERS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g == group) && crate::preview::handler_clsid(path).is_some())
 }
 
 /// Groups with a choice between Teka and the preview of another program.
@@ -326,57 +321,101 @@ pub fn open(path: &Path) -> DocView {
     // a file from an archive: text — from memory, the rest — into a temporary folder for the handler
     match crate::archive::virtual_parts(path) {
         Some((arc, inner)) => fetch(path, false, arc, inner),
+        None if crate::win::is_slow_path(path) && reads_text(path) => {
+            let p = path.to_path_buf();
+            later(path, false, move || head_of(&p).map(Fetched::Head))
+        }
         None => build(path, path.to_path_buf(), None),
     }
 }
 
-fn build(path: &Path, real: PathBuf, bytes: Option<Vec<u8>>) -> DocView {
+/// Read beside the window; an ordinary answer comes in this very frame.
+fn later(path: &Path, hex: bool, work: impl FnOnce() -> Result<Fetched, String> + Send + 'static) -> DocView {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+        crate::win::wake();
+    });
+    match rx.recv_timeout(crate::win::DISK_WAIT) {
+        Ok(r) => got(path, hex, r),
+        Err(_) => DocView::Loading { path: path.to_path_buf(), hex, rx },
+    }
+}
+
+fn got(path: &Path, hex: bool, r: Result<Fetched, String>) -> DocView {
+    match r {
+        Err(e) => DocView::Error(e),
+        Ok(Fetched::Packed(_, b)) if hex => DocView::Hex { size: b.len() as u64, src: HexSrc::Mem(b), cache_off: 0, cache: Vec::new() },
+        Ok(Fetched::Packed(real, b)) => build(path, real, Some((b, false))),
+        Ok(Fetched::Head(b)) => build(path, path.to_path_buf(), Some((b, true))),
+        Ok(Fetched::Long(size)) => DocView::Hex { src: HexSrc::File(path.to_path_buf()), size, cache_off: u64::MAX, cache: Vec::new() },
+    }
+}
+
+/// Whether `build` would read this file as a text.
+fn reads_text(path: &Path) -> bool {
+    let ext = ext_of(path);
+    let handler = crate::preview::handler_clsid(path).is_some();
+    let group = doc_group(&ext);
+    let others = handler && (!draws(&ext) || has_choice(group) && ext != "csv" && BY_OTHERS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g == group));
+    !others && (ext == "csv" || !matches!(group, "pdf" | "ppt" | "word" | "excel")) && (TEXT_EXT.contains(&ext.as_str()) || !handler)
+}
+
+/// No more than is shown: a log of several gigabytes was read into memory whole.
+fn head_of(real: &Path) -> Result<Vec<u8>, String> {
+    let text_ext = TEXT_EXT.contains(&ext_of(real).as_str());
+    match std::fs::metadata(real) {
+        Ok(m) if m.len() as usize > MAX_TEXT * 4 && !text_ext => Err(crate::i18n::t("Немає перегляду для цього типу файлів").into()),
+        _ => std::fs::File::open(real)
+            .and_then(|f| {
+                let mut b = Vec::new();
+                f.take(MAX_TEXT as u64 + 1).read_to_end(&mut b).map(|_| b)
+            })
+            .map_err(|e| crate::model::io_err(&e)),
+    }
+}
+
+/// `bytes` — the contents, and whether they are only the beginning of a file that lies on a drive.
+fn build(path: &Path, real: PathBuf, bytes: Option<(Vec<u8>, bool)>) -> DocView {
     let ext = ext_of(path);
     let text_ext = TEXT_EXT.contains(&ext.as_str());
     let has_handler = crate::preview::handler_clsid(&real).is_some();
     // what cannot be drawn here goes to the preview of another program; the rest — by the choice in the settings. Usual text
     // is always ours: with a handler a .csv would open in Excel's
     let group = doc_group(&ext);
-    let prefer_handler = has_handler && (!draws(&ext) || has_choice(group) && ext != "csv" && BY_OTHERS.lock().unwrap().iter().any(|g| g == group));
+    let prefer_handler = has_handler && (!draws(&ext) || has_choice(group) && ext != "csv" && BY_OTHERS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g == group));
     if prefer_handler {
         return DocView::Host { file: real, host: None, error: None, still: Default::default(), before: Default::default() };
     }
     let slides = group == "ppt" && draws(&ext);
     if ext == "pdf" || slides {
-        let src = bytes.map_or_else(|| real.clone().into(), Into::into);
+        let src = bytes.map_or_else(|| real.clone().into(), |b| b.0.into());
         return DocView::Pdf { src: Some(src), pdf: None, dark: crate::preview::darkens(path), slides };
     }
     if draws(&ext) && matches!(group, "word" | "excel") && ext != "csv" {
-        return DocView::Office { file: real.clone(), doc: crate::office::Office::open(real, bytes, group == "excel"), dark: crate::preview::darkens(path) };
+        return DocView::Office { file: real.clone(), doc: crate::office::Office::open(real, bytes.map(|b| b.0), group == "excel"), dark: crate::preview::darkens(path) };
     }
     // PDF and Office without a preview: their bytes say nothing to anybody
     if !has_handler && matches!(doc_group(&ext), "pdf" | "word" | "excel" | "ppt") && ext != "csv" {
         return DocView::NoViewer { why: None, pressed: None };
     }
     if text_ext || !has_handler {
-        let from_disk = bytes.is_none();
+        let from_disk = bytes.as_ref().is_none_or(|b| b.1);
         let data = match bytes {
-            Some(b) => b,
-            None => match std::fs::metadata(&real) {
-                Ok(m) if m.len() as usize > MAX_TEXT * 4 && !text_ext => return DocView::Error(crate::i18n::t("Немає перегляду для цього типу файлів").into()),
-                // no more than is shown: a log of several gigabytes was read into memory whole
-                _ => match std::fs::File::open(&real).and_then(|f| {
-                    let mut b = Vec::new();
-                    f.take(MAX_TEXT as u64 + 1).read_to_end(&mut b).map(|_| b)
-                }) {
-                    Ok(b) => b,
-                    Err(e) => return DocView::Error(crate::model::io_err(&e)),
-                },
+            Some(b) => b.0,
+            None => match head_of(&real) {
+                Ok(b) => b,
+                Err(e) => return DocView::Error(e),
             },
         };
         let cut = head(&data);
         // .bat/.cmd in the console encoding (OEM), not ANSI — otherwise Cyrillic turns into gibberish
-        let cp = if matches!(ext.as_str(), "bat" | "cmd") { 1 } else { 0 };
-        return match decode_text_cp(cut, cp) {
-            Some(t) => {
+        return match crate::textenc::decode(cut, crate::textenc::of_console(path)) {
+            Some(d) => {
+                let (t, page, raw) = (d.text, d.page, if d.guessed { cut.to_vec() } else { Vec::new() });
                 let big = t.len() > BIG_TEXT;
                 let markdown = is_md(path) && t.len() < 8 * BIG_TEXT;
-                DocView::Text { lines: t.lines().count(), rows: if big && !markdown { split_rows(&t) } else { Vec::new() }, markdown, cut: data.len() > MAX_TEXT, text: t, pics: if from_disk { crate::mdpics::Pics::beside(path) } else { Default::default() } }
+                DocView::Text { page, raw, by_hand: false, lines: t.lines().count(), rows: if big && !markdown { split_rows(&t) } else { Vec::new() }, markdown, cut: data.len() > MAX_TEXT, text: t, pics: if from_disk { crate::mdpics::Pics::beside(path) } else { Default::default() } }
             }
             // a text extension with binary content — in hex: the Windows handler (Excel for .csv) does not draw such
             // a file, and the window stayed white
@@ -384,6 +423,30 @@ fn build(path: &Path, real: PathBuf, bytes: Option<Vec<u8>>) -> DocView {
         };
     }
     DocView::Host { file: real, host: None, error: None, still: Default::default(), before: Default::default() }
+}
+
+/// Why a PDF or slides cannot be shown.
+pub fn pdf_fault(e: &crate::pdfview::Reason) -> String {
+    use crate::pdfview::Reason;
+    match e {
+        Reason::Read(e) => e.clone(),
+        Reason::Password => crate::i18n::t("Файл захищено паролем.").into(),
+        Reason::TooBig => crate::i18n::t("Файл завеликий для перегляду.").into(),
+        Reason::Empty | Reason::Damaged(_) => crate::i18n::t("Файл пошкоджено — показати його не вдалося.").into(),
+        Reason::NoRenderer(_) => crate::i18n::t("У Windows немає переглядача для цього типу файлів.").into(),
+    }
+}
+
+/// The same for Word and Excel; None — it is something else.
+pub fn office_fault(e: crate::office::Why) -> Option<String> {
+    use crate::office::Why;
+    match e {
+        Why::Other => None,
+        Why::Password => Some(crate::i18n::t("Файл захищено паролем.").to_string()),
+        Why::TooBig => Some(crate::i18n::t("Файл завеликий для перегляду.").to_string()),
+        Why::Damaged => Some(crate::i18n::t("Файл пошкоджено — показати його не вдалося.").to_string()),
+        Why::Read(e) => Some(e),
+    }
 }
 
 fn rows_of(n: usize) -> String {
@@ -420,27 +483,19 @@ impl DocView {
                 }
                 Err(TryRecvError::Disconnected) => Err(crate::i18n::t("Архів пошкоджено — прочитати його не вдалося").into()),
             };
-            *self = match res {
-                Err(e) => DocView::Error(e),
-                Ok((_, Some(b))) if *hex => DocView::Hex { size: b.len() as u64, src: HexSrc::Mem(b), cache_off: 0, cache: Vec::new() },
-                Ok((real, bytes)) => build(path, real, bytes),
-            };
+            *self = got(path, *hex, res);
         }
         match self {
             DocView::Loading { .. } => {}
             DocView::Pdf { src, pdf, dark, slides } => {
-                use crate::pdfview::{Pdf, Reason, State};
+                use crate::pdfview::{Pdf, State};
                 if let Some(s) = src.take() {
                     let ctx = ui.ctx().clone();
                     *pdf = Some(if *slides { Pdf::open_slides(s, ctx) } else { Pdf::open(s, ctx) });
                 }
                 let Some(p) = pdf else { return };
                 let why = match p.state() {
-                    State::Failed(Reason::Read(e)) => e.clone(),
-                    State::Failed(Reason::Password) => crate::i18n::t("Файл захищено паролем.").into(),
-                    State::Failed(Reason::TooBig) => crate::i18n::t("Файл завеликий для перегляду.").into(),
-                    State::Failed(Reason::Empty | Reason::Damaged(_)) => crate::i18n::t("Файл пошкоджено — показати його не вдалося.").into(),
-                    State::Failed(Reason::NoRenderer(_)) => crate::i18n::t("У Windows немає переглядача для цього типу файлів.").into(),
+                    State::Failed(e) => pdf_fault(e),
                     _ => {
                         let dark = *dark && crate::preview::is_dark();
                         ui.painter().rect_filled(rect, 0.0, if dark { Color32::from_rgb(18, 18, 18) } else { on });
@@ -464,13 +519,7 @@ impl DocView {
                     ui.ctx().request_repaint();
                     return;
                 }
-                let why = match e {
-                    Why::Other => None,
-                    Why::Password => Some(crate::i18n::t("Файл захищено паролем.").to_string()),
-                    Why::TooBig => Some(crate::i18n::t("Файл завеликий для перегляду.").to_string()),
-                    Why::Damaged => Some(crate::i18n::t("Файл пошкоджено — показати його не вдалося.").to_string()),
-                    Why::Read(e) => Some(e),
-                };
+                let why = office_fault(e);
                 *self = DocView::NoViewer { why, pressed: None };
                 ui.ctx().request_repaint();
             }
@@ -510,6 +559,10 @@ impl DocView {
                     rect = egui::Rect::from_center_size(rect.center(), egui::vec2(PAGE_W, rect.height()));
                 }
                 let r = [(rect.min.x * ppp) as i32, (rect.min.y * ppp) as i32, (rect.max.x * ppp) as i32, (rect.max.y * ppp) as i32];
+                if host.is_none() && crate::preview::needs_yes(file) {
+                    crate::preview::ask_yes(ui, area, file);
+                    return;
+                }
                 if host.is_none() && !hwnd.is_null() {
                     *host = Some(crate::preview::PreviewHost::open(hwnd, file, r));
                 }
@@ -654,13 +707,66 @@ impl DocView {
         }
     }
 
+    /// The encoding of a text that does not say it itself: which one, and whether it was chosen by hand.
+    pub fn encoding(&self) -> Option<(u32, bool)> {
+        match self {
+            DocView::Text { page, raw, by_hand, .. } if !raw.is_empty() => Some((*page, *by_hand)),
+            _ => None,
+        }
+    }
+
+    /// Read the text in another encoding; None — in the one that seems right.
+    pub fn read_as(&mut self, to: Option<u32>, path: &Path) {
+        let DocView::Text { page, raw, by_hand, text, markdown, lines, rows, .. } = self else { return };
+        let read = match to {
+            Some(p) => (crate::textenc::read(raw, p), p),
+            None => match crate::textenc::decode(raw, crate::textenc::of_console(path)) {
+                Some(d) => (d.text, d.page),
+                None => return,
+            },
+        };
+        (*text, *page) = read;
+        *by_hand = to.is_some();
+        *lines = text.lines().count();
+        *rows = if text.len() > BIG_TEXT && !*markdown { split_rows(text) } else { Vec::new() };
+    }
+
+    /// For the printer; the error says why there is nothing.
+    pub fn to_print(&self, path: &Path) -> Result<crate::print::What, String> {
+        use crate::office::{Office, Shown};
+        use crate::print::What;
+        use crate::printdoc::What as Doc;
+        let p = path.to_path_buf();
+        Ok(What::Doc(match self {
+            DocView::Pdf { slides, .. } => Doc::Pdf { path: p, slides: *slides },
+            DocView::Office { doc: Office::Ready(Shown::Doc(_)), .. } => Doc::Word(p),
+            DocView::Office { doc: Office::Ready(Shown::Book(b)), .. } => Doc::Excel(p, Some(b.sheet())),
+            DocView::Text { markdown: true, text, .. } => Doc::Markdown(p, text.clone()),
+            DocView::Text { text, .. } => return Ok(What::List(crate::printdoc::plain(path.display().to_string(), self.describe(), text))),
+            DocView::Loading { .. } | DocView::Office { .. } => return Err(crate::i18n::t("Зачекайте, доки файл відкриється").into()),
+            // shown by the preview of another program, but Teka can read it too
+            DocView::Host { .. } if draws(&ext_of(path)) && matches!(doc_group(&ext_of(path)), "pdf" | "ppt" | "word" | "excel") => match doc_group(&ext_of(path)) {
+                "pdf" => Doc::Pdf { path: p, slides: false },
+                "ppt" => Doc::Pdf { path: p, slides: true },
+                "word" => Doc::Word(p),
+                _ => Doc::Excel(p, None),
+            },
+            DocView::Host { .. } => return Err(crate::i18n::t("Цей документ показує інша програма: відкрийте його в ній і друкуйте звідти").into()),
+            DocView::Hex { .. } | DocView::Error(_) | DocView::NoViewer { .. } => return Err(crate::i18n::t("Немає чого друкувати").into()),
+        }))
+    }
+
     pub fn describe(&self) -> String {
         match self {
             DocView::Host { host: Some(_), .. } => crate::i18n::t("обробник перегляду Windows").into(),
             DocView::Host { .. } => crate::i18n::t("обробник перегляду Windows (запуск…)").into(),
             DocView::Text { lines, markdown: true, .. } => format!("Markdown · {}", rows_of(*lines)),
-            DocView::Text { lines, cut, .. } => {
-                let s = crate::tr!("текст · {}", rows_of(*lines));
+            DocView::Text { lines, cut, page, raw, .. } => {
+                let mut s = crate::tr!("текст · {}", rows_of(*lines));
+                // (a guessed one stands beside as a button)
+                if raw.is_empty() && *page != crate::textenc::UTF8 {
+                    s += &format!(" · {}", crate::textenc::name(*page));
+                }
                 if *cut { format!("{s} {}", crate::tr!("… показано перші {}", crate::model::fmt_size(MAX_TEXT as u64))) } else { s }
             }
             DocView::Hex { size, .. } => format!("hex · {}", crate::model::fmt_size(*size)),
@@ -827,7 +933,22 @@ fn share(need: Vec<f32>, room: f32) -> Vec<f32> {
         }
         left -= w;
     }
-    need.iter().map(|w| w.min(limit.max(40.0))).collect()
+    // on paper everything has to fit, however narrow
+    let least = if crate::theme::paper() { 8.0 } else { 40.0 };
+    need.iter().map(|w| w.min(limit.max(least))).collect()
+}
+
+/// How wide a page has to be for the tables of a Markdown text to be read: a column has at least the room of a short word.
+pub fn table_room(text: &str) -> f32 {
+    let mut most = 0;
+    let mut code = false;
+    for l in text.lines().map(str::trim_start) {
+        code ^= l.starts_with("```");
+        if !code && l.starts_with('|') {
+            most = most.max(cells(l).len());
+        }
+    }
+    most as f32 * (64.0 + 2.0 * CELL.x)
 }
 
 fn font(size: f32, bold: bool) -> FontId {
@@ -891,7 +1012,9 @@ fn block_ui(ui: &mut Ui, lines: &[&str], mut i: usize, pics: &mut crate::mdpics:
         }
         egui::Frame::default().fill(pl.hover).corner_radius(6).inner_margin(16).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(code.join("\n")).monospace().size(14.0).line_height(Some(20.0))).extend());
+            let l = egui::Label::new(RichText::new(code.join("\n")).monospace().size(14.0).line_height(Some(20.0)));
+            // (long lines go on in the next one: paper cannot be moved sideways)
+            ui.add(if crate::theme::paper() { l.wrap() } else { l.extend() });
         });
         ui.add_space(MD_GAP);
         return i + 1;
@@ -1166,13 +1289,10 @@ mod tests {
 
     #[test]
     fn text_and_lists() {
-        assert_eq!(decode_text(b"abc").as_deref(), Some("abc"));
         // “Тест” in 866 (OEM) and 1251 (ANSI)
         assert_eq!(crate::win::decode_cp(&[0x92, 0xA5, 0xE1, 0xE2], 866), "Тест");
         assert_eq!(crate::win::decode_cp(&[0xD2, 0xE5, 0xF1, 0xF2], 1251), "Тест");
         assert!(runs_on_open(Path::new("a.CMD")) && runs_on_open(Path::new("x.reg")) && !runs_on_open(Path::new("a.md")));
-        assert!(decode_text(&[0, 1, 2, 0]).is_none());
-        assert_eq!(decode_text(&[0xFF, 0xFE, b'h', 0, b'i', 0]).as_deref(), Some("hi"));
         assert_eq!(list_item("- пункт").map(|x| x.1), Some("пункт"));
         assert_eq!(list_item("12. пункт").map(|x| x.0), Some("12.".to_string()));
         assert!(list_item("звичайний текст").is_none());

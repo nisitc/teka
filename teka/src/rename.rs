@@ -101,6 +101,14 @@ struct Row {
     on: bool,
 }
 
+/// What the drive says about the files: read beside the window, not anew with every letter of a rule.
+struct Facts {
+    /// The file, whether it is a folder, the date of the change.
+    list: Vec<(PathBuf, bool, Option<std::time::SystemTime>)>,
+    /// Folder → the names in it (lower case).
+    names: HashMap<String, HashSet<String>>,
+}
+
 pub struct BatchRename {
     /// The selection (folders with their content, if “files in subfolders”).
     pub files: Vec<PathBuf>,
@@ -121,6 +129,10 @@ pub struct BatchRename {
     status: Option<String>,
     dirty: bool,
     focus: bool,
+    /// (With the contents of folders, with folders inside, the facts.)
+    facts: Option<(bool, bool, crate::win::Late<Facts>)>,
+    /// The renaming goes on: the window waits.
+    pub busy: bool,
 }
 
 pub enum Outcome {
@@ -154,39 +166,41 @@ impl BatchRename {
             status: None,
             dirty: true,
             focus: true,
+            facts: None,
+            busy: false,
         }
     }
 
     /// Applied without closing: go on with the new names.
     pub fn applied(&mut self, undo: Vec<(PathBuf, PathBuf)>) {
-        let map: HashMap<&PathBuf, &PathBuf> = undo.iter().map(|(new, old)| (old, new)).collect();
-        self.files = self.files.iter().map(|f| map.get(f).map_or_else(|| f.clone(), |n| (*n).clone())).collect();
+        let m = Moves::new(&undo);
+        self.files = self.files.iter().map(|f| m.now(f).unwrap_or_else(|| f.clone())).collect();
         self.status = Some(crate::tr!("Перейменовано: {}", undo.len()));
         self.undo.push(undo);
         self.manual = None;
-        self.dirty = true;
+        (self.dirty, self.facts) = (true, None);
     }
 
     /// “Undo” is done: the old names again.
-    pub fn undone(&mut self) {
-        if let Some(u) = self.undo.pop() {
-            let map: HashMap<&PathBuf, &PathBuf> = u.iter().map(|(new, old)| (new, old)).collect();
-            self.files = self.files.iter().map(|f| map.get(f).map_or_else(|| f.clone(), |o| (*o).clone())).collect();
-            self.status = Some(crate::tr!("Відмінено: {}", u.len()));
+    pub fn undone(&mut self, redo: &[(PathBuf, PathBuf)]) {
+        if self.undo.pop().is_some() {
+            let m = Moves::new(redo);
+            self.files = self.files.iter().map(|f| m.now(f).unwrap_or_else(|| f.clone())).collect();
+            self.status = Some(crate::tr!("Відмінено: {}", redo.len()));
         }
-        self.dirty = true;
+        (self.dirty, self.facts) = (true, None);
     }
 
     /// Files for renaming: the selection or, with “files in subfolders”, the content of the selected folders.
-    fn expand(&self) -> Vec<PathBuf> {
-        if !self.p.subfolders {
-            return self.files.clone();
+    fn expand(files: &[PathBuf], subfolders: bool, folders_too: bool) -> Vec<PathBuf> {
+        if !subfolders {
+            return files.to_vec();
         }
         let mut out = Vec::new();
-        for f in &self.files {
+        for f in files {
             if f.is_dir() {
-                walk(f, self.p.folders_too, &mut out);
-                if self.p.folders_too {
+                walk(f, folders_too, &mut out);
+                if folders_too {
                     out.push(f.clone());
                 }
             } else {
@@ -199,10 +213,36 @@ impl BatchRename {
         out
     }
 
+    /// Asks the drive about everything the rules need.
+    fn ask(files: &[PathBuf], subfolders: bool, folders_too: bool) -> Facts {
+        let mut names: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut list = Vec::new();
+        for f in Self::expand(files, subfolders, folders_too) {
+            if let Some(d) = f.parent() {
+                // (a folder that cannot be read: nothing is replaced anyway, `rename_new`)
+                names.entry(d.to_string_lossy().to_lowercase()).or_insert_with(|| crate::model::kids(d).unwrap_or_default().iter().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect());
+            }
+            let md = std::fs::metadata(&f).ok();
+            list.push((f, md.as_ref().is_some_and(|m| m.is_dir()), md.and_then(|m| m.modified().ok())));
+        }
+        Facts { list, names }
+    }
+
     fn compute(&mut self) {
-        self.dirty = false;
         let p = self.p.clone();
-        let files = self.expand();
+        if self.facts.as_ref().is_none_or(|f| (f.0, f.1) != (p.subfolders, p.folders_too)) {
+            let (files, sub, too) = (self.files.clone(), p.subfolders, p.folders_too);
+            let paths: Vec<&Path> = self.files.iter().map(|f| f.as_path()).collect();
+            let work = move || Self::ask(&files, sub, too);
+            let late = if sub && !cfg!(test) { crate::win::Late::read(work) } else { crate::win::Late::of(&paths, work) };
+            self.facts = Some((sub, too, late));
+        }
+        let Some(facts) = self.facts.as_mut().and_then(|f| f.2.get()) else {
+            // not read yet: no names, nothing to press
+            self.rows.clear();
+            return;
+        };
+        self.dirty = false;
         let flags = if p.case_sensitive { "" } else { "(?i)" };
         let re = match p.mode {
             0 => Regex::new(&format!("{flags}^{}$", wild_to_regex(if p.old.is_empty() { "*" } else { &p.old }))).map_err(|_| ()),
@@ -217,10 +257,9 @@ impl BatchRename {
         let mut k = 0i64;
         let mut m_i = 0usize;
         let mut rows: Vec<Row> = Vec::new();
-        for f in &files {
-            let full = fname(f);
+        for (f, is_dir, changed) in &facts.list {
+            let (full, is_dir) = (fname(f), *is_dir);
             let on = !self.off.contains(f);
-            let is_dir = f.is_dir();
             let (stem, ext) = match full.rfind('.') {
                 Some(d) if d > 0 && !is_dir => (full[..d].to_string(), full[d + 1..].to_string()),
                 _ => (full.clone(), String::new()),
@@ -272,7 +311,7 @@ impl BatchRename {
             n = n.replace("[#]", &number).replace("[C]", &number).replace("[N]", &stem).replace("[E]", &ext).replace("[O]", &full);
             n = n.replace("[P]", &f.parent().and_then(|d| d.file_name()).map(|x| x.to_string_lossy().into_owned()).unwrap_or_default());
             if n.contains("[D]") || n.contains("[T]") {
-                let parts = std::fs::metadata(f).ok().and_then(|m| m.modified().ok()).and_then(crate::win::local_parts);
+                let parts = changed.and_then(crate::win::local_parts);
                 if let Some([y, mo, d, h, mi]) = parts {
                     n = n.replace("[D]", &format!("{y}-{mo:02}-{d:02}")).replace("[T]", &format!("{h:02}-{mi:02}"));
                 }
@@ -284,7 +323,7 @@ impl BatchRename {
             let new = format!("{n}{tail}");
             rows.push(Row { path: f.clone(), old: full.clone(), new: Ok((new != full).then_some(new)), on });
         }
-        check(&mut rows, p.auto_number);
+        check(&mut rows, p.auto_number, &facts.names);
         self.rows = rows;
     }
 
@@ -298,8 +337,8 @@ impl BatchRename {
                 _ => None,
             })
             .collect();
-        // deeper ones first: a folder is renamed after its content
-        v.sort_by_key(|(f, _)| std::cmp::Reverse(f.components().count()));
+        // deeper ones first: a folder is renamed after its content; those of one folder together (`execute`)
+        v.sort_by(|(a, _), (b, _)| b.components().count().cmp(&a.components().count()).then_with(|| a.parent().cmp(&b.parent())));
         v
     }
 
@@ -308,6 +347,9 @@ impl BatchRename {
         let pal = crate::theme::pal();
         let mut out = None;
         let before = self.p.clone();
+        if self.busy {
+            ui.disable();
+        }
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(200.0);
@@ -333,6 +375,10 @@ impl BatchRename {
                             self.manual = None;
                             self.dirty = true;
                         }
+                    } else if self.busy {
+                        ui.label(RichText::new(t("Перейменування…")).color(pal.dim));
+                    } else if self.dirty {
+                        ui.label(RichText::new(crate::pane::READING.t()).color(pal.dim));
                     } else if errors > 0 {
                         ui.colored_label(pal.error, crate::tr!("Помилок: {errors}", errors));
                     } else if let Some(s) = &self.status {
@@ -363,7 +409,7 @@ impl BatchRename {
                             out = Some(Outcome::Cancel);
                         }
                         let ok_btn = crate::app::main_button("OK").min_size(egui::vec2(90.0, 26.0));
-                        if ui.add_enabled(errors == 0, ok_btn).clicked() {
+                        if ui.add_enabled(errors == 0 && !self.dirty, ok_btn).clicked() {
                             out = Some(if renames > 0 { Outcome::Apply { plan: self.plan(), close: true } } else { Outcome::Cancel });
                         }
                     });
@@ -711,7 +757,7 @@ fn parse_from(s: &str) -> (i64, usize) {
 }
 
 /// Checks of the new names; `auto` — append “ (2)”, “ (3)”… to equal ones instead of an error.
-fn check(rows: &mut [Row], auto: bool) {
+fn check(rows: &mut [Row], auto: bool, names: &HashMap<String, HashSet<String>>) {
     let sources: HashSet<String> = rows.iter().map(|r| r.path.to_string_lossy().to_lowercase()).collect();
     let mut taken: HashSet<String> = HashSet::new();
     // names that stay (unchanged or unchecked) are already taken
@@ -742,7 +788,7 @@ fn check(rows: &mut [Row], auto: bool) {
         let old = r.old.clone();
         let busy = |n: &str, taken: &HashSet<String>| {
             let target = path.with_file_name(n);
-            taken.contains(&dir_key(&path, n)) || (target.exists() && !sources.contains(&target.to_string_lossy().to_lowercase()) && !n.eq_ignore_ascii_case(&old))
+            taken.contains(&dir_key(&path, n)) || (names.get(&path.parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default()).is_some_and(|v| v.contains(&n.to_lowercase())) && !sources.contains(&target.to_string_lossy().to_lowercase()) && !n.eq_ignore_ascii_case(&old))
         };
         let mut name = new.clone();
         if busy(&name, &taken) {
@@ -804,13 +850,73 @@ fn apply_case(s: &str, c: CaseMode) -> String {
     }
 }
 
-/// Do the renaming; if new names overlap with old ones — through temporary names. Returns the list (new, old) for
-/// undo.
-pub fn execute(plan: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+/// Do the renaming, folder by folder: what stands in one after another in `plan` goes together. Returns the list (new, old) for undo,
+/// and what went wrong. The list is in the order in which it can be carried out: a folder that got its new name last gets the old
+/// one back first, or the paths of what is in it would lead nowhere (until 0.59). What cannot be renamed does not keep the others.
+pub fn execute(plan: &[(PathBuf, PathBuf)]) -> (Vec<(PathBuf, PathBuf)>, Option<String>) {
+    let (mut done, mut errs) = (Vec::new(), Vec::new());
+    for part in plan.chunk_by(|a, b| a.0.parent() == b.0.parent()) {
+        match in_one_folder(part) {
+            Ok(v) => done.extend(v),
+            // names that change places go all or none
+            Err(_) if part.len() > 1 && !changes_places(part) => {
+                for one in part.chunks(1) {
+                    match in_one_folder(one) {
+                        Ok(v) => done.extend(v),
+                        Err(e) => errs.push(e),
+                    }
+                }
+            }
+            Err(e) => errs.push(e),
+        }
+    }
+    done.reverse();
+    let n = errs.len();
+    errs.truncate(3);
+    (done, (n > 0).then(|| format!("{}{}", errs.join("; "), if n > 3 { format!(" … +{}", n - 3) } else { String::new() })))
+}
+
+/// Whether some new name is the old one of another file.
+fn changes_places(plan: &[(PathBuf, PathBuf)]) -> bool {
     let sources: HashSet<String> = plan.iter().map(|(f, _)| f.to_string_lossy().to_lowercase()).collect();
-    let need_tmp = plan.iter().any(|(_, t)| sources.contains(&t.to_string_lossy().to_lowercase()));
+    plan.iter().any(|(_, t)| sources.contains(&t.to_string_lossy().to_lowercase()))
+}
+
+/// Renamings that have been done, (new, old) as `execute` gives them, made ready to be asked about many paths.
+pub struct Moves(Vec<(PathBuf, HashMap<PathBuf, PathBuf>)>);
+
+impl Moves {
+    pub fn new(undo: &[(PathBuf, PathBuf)]) -> Self {
+        let done: Vec<&(PathBuf, PathBuf)> = undo.iter().rev().collect();
+        // in one folder all at once: of “a” and “b” that change places neither may be taken for the other after its turn
+        Moves(done.chunk_by(|a, b| a.1.parent() == b.1.parent()).filter_map(|part| Some((part[0].1.parent()?.to_path_buf(), part.iter().map(|x| (x.1.clone(), x.0.clone())).collect()))).collect())
+    }
+
+    /// Where a path is now: its folders may have got other names too. `None` — where it was.
+    pub fn now(&self, was: &Path) -> Option<PathBuf> {
+        let mut p = was.to_path_buf();
+        for (dir, names) in &self.0 {
+            let Some(own) = p.strip_prefix(dir).ok().and_then(|r| r.components().next()).map(|c| dir.join(c)) else { continue };
+            if let Some(new) = names.get(&own) {
+                let rest = p.strip_prefix(&own).unwrap_or(Path::new(""));
+                p = if rest.as_os_str().is_empty() { new.clone() } else { new.join(rest) };
+            }
+        }
+        (p != was).then_some(p)
+    }
+}
+
+/// `Moves::now` for one path.
+#[cfg(test)]
+fn now_at(p: &Path, undo: &[(PathBuf, PathBuf)]) -> PathBuf {
+    Moves::new(undo).now(p).unwrap_or_else(|| p.to_path_buf())
+}
+
+/// All or nothing. If new names overlap with old ones — through temporary names.
+fn in_one_folder(plan: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let need_tmp = changes_places(plan);
     let mut done = Vec::new();
-    let err = |e: std::io::Error, f: &PathBuf, n: usize| crate::tr!("Не вдалося перейменувати «{}»: {} (виконано {n})", fname(f), crate::model::io_err(&e), n);
+    let err = |e: std::io::Error, f: &PathBuf| crate::tr!("Не вдалося перейменувати «{}»: {}", fname(f), crate::model::io_err(&e));
     // (temporary name, old name, new name) → the old names again
     let back = |v: &[(PathBuf, PathBuf, PathBuf)]| v.iter().rev().for_each(|(tmp, from, _)| drop(crate::win::rename_new(tmp, from)));
     if need_tmp {
@@ -820,7 +926,7 @@ pub fn execute(plan: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, S
             let tmp = from.with_file_name(format!("~teka{pid}_{i}.tmp"));
             if let Err(e) = crate::win::rename_new(from, &tmp) {
                 back(&staged);
-                return Err(err(e, from, 0));
+                return Err(err(e, from));
             }
             staged.push((tmp, from.clone(), to.clone()));
         }
@@ -831,7 +937,7 @@ pub fn execute(plan: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, S
                 staged[..k].iter().rev().for_each(|(tmp, _, to)| drop(crate::win::rename_new(to, tmp)));
                 back(&staged);
                 let left: Vec<String> = staged.iter().filter(|(tmp, ..)| tmp.exists()).map(|(tmp, from, _)| format!("{} = {}", fname(from), fname(tmp))).collect();
-                let mut text = err(e, from, 0);
+                let mut text = err(e, from);
                 if !left.is_empty() {
                     text.push_str(&format!("; {}", left.join(", ")));
                 }
@@ -841,7 +947,10 @@ pub fn execute(plan: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, S
         }
     } else {
         for (from, to) in plan {
-            crate::win::rename_new(from, to).map_err(|e| err(e, from, done.len()))?;
+            if let Err(e) = crate::win::rename_new(from, to) {
+                done.iter().rev().for_each(|(to, from): &(PathBuf, PathBuf)| drop(crate::win::rename_new(to, from)));
+                return Err(err(e, from));
+            }
             done.push((to.clone(), from.clone()));
         }
     }
@@ -851,6 +960,42 @@ pub fn execute(plan: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Thousands of renamed files and as many paths remembered: the window must not wait.
+    #[test]
+    fn many_moves() {
+        let d = Path::new("C:\\d");
+        let done: Vec<(PathBuf, PathBuf)> = (0..20_000).map(|i| (d.join(format!("n{i}")), d.join(format!("o{i}")))).collect();
+        let t = std::time::Instant::now();
+        let m = Moves::new(&done);
+        for i in 0..20_000 {
+            assert_eq!(m.now(&d.join(format!("o{i}"))), Some(d.join(format!("n{i}"))));
+        }
+        assert!(t.elapsed().as_secs_f32() < 3.0, "{:?}", t.elapsed());
+        assert_eq!(m.now(Path::new("C:\\e\\o1")), None);
+    }
+
+    /// Labels go along with renamed files: of a folder with all that is in it, of two files that change places, there and back.
+    #[test]
+    fn labels_go_along() {
+        let d = std::env::temp_dir().join(format!("teka-labgo-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("Dir")).unwrap();
+        for f in ["a.txt", "b.txt", "Dir\\In.txt"] {
+            std::fs::write(d.join(f), f).unwrap();
+        }
+        let key = |n: &str| crate::tools::label_key(&d.join(n));
+        let was: HashMap<String, u8> = [(key("a.txt"), 1), (key("b.txt"), 2), (key("Dir\\In.txt"), 3), (key("other"), 4)].into();
+        let mut m = was.clone();
+        let to = |a: &str, b: &str| (d.join(a), d.join(b));
+        let (done, wrong) = execute(&[to("Dir\\In.txt", "Dir\\Out.txt"), to("a.txt", "b.txt"), to("b.txt", "a.txt"), to("Dir", "New")]);
+        assert_eq!(wrong, None);
+        assert!(crate::app::move_keys(&mut m, &done));
+        assert_eq!(m, [(key("b.txt"), 1), (key("a.txt"), 2), (key("New\\Out.txt"), 3), (key("other"), 4)].into());
+        crate::app::move_keys(&mut m, &execute(&done).0);
+        assert_eq!(m, was);
+        assert!(!crate::app::move_keys(&mut m, &[to("no", "thing")]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     /// A taken name never destroys the other file; a failure in the middle leaves no temporary names (0.54).
     #[test]
@@ -866,16 +1011,48 @@ mod tests {
         assert!(crate::win::rename_new(&p("dir"), &p("empty")).is_err() && p("dir").is_dir());
         crate::win::rename_new(&p("a"), &p("A")).unwrap();
         crate::win::rename_new(&p("A"), &p("a")).unwrap();
-        assert!(execute(&[(p("a"), p("b"))]).is_err());
+        let fails = |plan: &[(PathBuf, PathBuf)]| {
+            let (done, e) = execute(plan);
+            done.is_empty() && e.is_some()
+        };
+        assert!(fails(&[(p("a"), p("b"))]));
         // a and b change places, c would replace x
-        assert!(execute(&[(p("a"), p("b")), (p("b"), p("a")), (p("c"), p("x"))]).is_err());
+        assert!(fails(&[(p("a"), p("b")), (p("b"), p("a")), (p("c"), p("x"))]));
         // the first is renamed to the old name of the second, and the second fails
-        assert!(execute(&[(p("a"), p("b")), (p("b"), p("x"))]).is_err());
+        assert!(fails(&[(p("a"), p("b")), (p("b"), p("x"))]));
         assert_eq!(["a", "b"].map(|n| std::fs::read_to_string(p(n)).unwrap()), ["a", "b"]);
         let mut names: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["a", "b", "c", "dir", "empty", "x"]);
         assert_eq!(std::fs::read_to_string(p("x")).unwrap(), "x");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Folders and what is in them get new names together, and everything comes back; what cannot be renamed does not keep the rest.
+    #[test]
+    fn folders_with_their_files() {
+        let d = std::env::temp_dir().join(format!("teka-rendeep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("old/old2")).unwrap();
+        for f in ["old/1.txt", "old/2.txt", "old/old2/x.txt", "free.txt", "taken.txt"] {
+            std::fs::write(d.join(f), f).unwrap();
+        }
+        let p = |s: &str| d.join(s);
+        let mut plan = vec![(p("old"), p("new")), (p("old/1.txt"), p("old/2.txt")), (p("old/old2"), p("old/new2")), (p("old/2.txt"), p("old/1.txt")), (p("old/old2/x.txt"), p("old/old2/y.txt"))];
+        plan.sort_by(|(a, _), (b, _)| b.components().count().cmp(&a.components().count()).then_with(|| a.parent().cmp(&b.parent())));
+        let read = |s: &str| std::fs::read_to_string(p(s)).unwrap_or_default();
+        let (undo, e) = execute(&plan);
+        assert_eq!((undo.len(), e), (5, None));
+        assert_eq!((read("new/1.txt"), read("new/2.txt"), read("new/new2/y.txt")), ("old/2.txt".into(), "old/1.txt".into(), "old/old2/x.txt".into()));
+        assert_eq!(now_at(&p("old/old2/x.txt"), &undo), p("new/new2/y.txt"));
+        let (redo, e) = execute(&undo);
+        assert_eq!((redo.len(), e), (5, None));
+        assert_eq!((read("old/1.txt"), read("old/2.txt"), read("old/old2/x.txt")), ("old/1.txt".into(), "old/2.txt".into(), "old/old2/x.txt".into()));
+        assert_eq!(now_at(&p("new/new2/y.txt"), &redo), p("old/old2/x.txt"));
+        assert_eq!(execute(&redo).0.len(), 5);
+        // one name is taken: the other is renamed, and can be undone
+        let (undo, e) = execute(&[(p("free.txt"), p("ok.txt")), (p("new"), p("taken.txt"))]);
+        assert!(undo.len() == 1 && e.is_some() && p("ok.txt").is_file() && p("new").is_dir());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -888,9 +1065,15 @@ mod tests {
         std::fs::write(&a, "A").unwrap();
         std::fs::write(&b, "B").unwrap();
         // swapping names — temporary names are needed
-        let undo = execute(&[(a.clone(), b.clone()), (b.clone(), a.clone())]).unwrap();
+        let undo = execute(&[(a.clone(), b.clone()), (b.clone(), a.clone())]).0;
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "B");
-        execute(&undo).unwrap();
+        assert_eq!((now_at(&a, &undo), now_at(&b, &undo)), (b.clone(), a.clone()));
+        let row = |k: usize| base.join(format!("photo{k}.jpg"));
+        let shift: Vec<(PathBuf, PathBuf)> = (1..5).map(|k| (row(k + 1), row(k))).collect();
+        for k in 1..5 {
+            assert_eq!(now_at(&row(k), &shift), row(k + 1));
+        }
+        assert_eq!(execute(&undo).1, None);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "A");
 
         let names = |br: &BatchRename| br.plan().iter().map(|(_, t)| fname(t)).collect::<Vec<_>>();
@@ -929,11 +1112,11 @@ mod tests {
         br.compute();
         assert_eq!(names(&br), ["same.txt", "same (2).txt"]);
         // “Apply” without closing, then “Undo”
-        let undo = execute(&br.plan()).unwrap();
+        let undo = execute(&br.plan()).0;
         br.applied(undo.clone());
         assert!(base.join("same (2).txt").exists());
-        execute(&undo).unwrap();
-        br.undone();
+        let redo = execute(&undo).0;
+        br.undone(&redo);
         assert!(a.exists() && b.exists());
         assert_eq!(br.files, vec![a.clone(), b.clone()]);
         std::fs::remove_dir_all(&base).unwrap();

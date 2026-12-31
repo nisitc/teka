@@ -281,7 +281,7 @@ impl App {
                     // a copy that is over in a moment shows nothing at all
                     let quiet = copy_place == Some(crate::copywin::Place::Nowhere);
                     let busy_w = if copy_here {
-                        36.0 // the copy progress ring
+                        80.0 // the copy progress ring and the per cent
                     } else if self.jobs.busy() > 0 && !quiet {
                         220.0
                     } else {
@@ -321,11 +321,11 @@ impl App {
                             let title = pr.title();
                             let eta = pr.eta().filter(|_| !paused).map(|s| if s >= 60 { crate::tr!(" · ще {} хв {} с", s / 60, s % 60) } else { crate::tr!(" · ще {s} с", s) }).unwrap_or_default();
                             let txt = crate::tr!("{} {}/{} · {}/с{eta}", title, pr.files_done.load(Relaxed), pr.files_total.load(Relaxed), crate::model::fmt_size(pr.speed() as u64), eta);
-                            let cur = pr.current.lock().unwrap().clone();
+                            let cur = pr.current.lock().unwrap_or_else(|e| e.into_inner()).clone();
                             let pl = crate::theme::pal();
                             // state: running / paused / waiting for the answer to “file already exists”
-                            let failing = pr.failure.lock().unwrap().is_some();
-                            let asking = pr.conflict.lock().unwrap().is_some() || failing;
+                            let failing = pr.failure.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+                            let asking = pr.conflict.lock().unwrap_or_else(|e| e.into_inner()).is_some() || failing;
                             let stopped = paused || asking;
                             let mut tint = if stopped { crate::menuicons::tone_color(crate::menuicons::Tone::Yellow) } else { pl.accent };
                             if stopped {
@@ -335,12 +335,16 @@ impl App {
                                 tint = tint.gamma_multiply(0.55 + 0.45 * (0.5 + 0.5 * (t * 3.0).sin() as f32));
                                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                             }
-                            let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                            // the per cent stands beside it: the ring alone was not recognised as the way back to the window
+                            let pct = ui.painter().layout_no_wrap(format!("{:.0} %", (f * 100.0).floor()), egui::FontId::proportional(14.0), pl.text);
+                            let (r, resp) = ui.allocate_exact_size(vec2(36.0 + pct.size().x.max(34.0), 30.0), Sense::click());
+                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::t("Відкрити вікно перебігу")));
                             let p = ui.painter();
                             if resp.hovered() {
-                                p.circle_filled(r.center(), 15.0, pl.hover);
+                                p.rect_filled(r, 6.0, pl.hover);
                             }
-                            let (c, rad) = (r.center(), 11.5);
+                            p.galley(egui::pos2(r.left() + 32.0, r.center().y - pct.size().y / 2.0), pct, pl.text);
+                            let (c, rad) = (egui::pos2(r.left() + 15.0, r.center().y), 11.5);
                             p.circle_stroke(c, rad, egui::Stroke::new(3.0, pl.bar_bg));
                             if f > 0.0 {
                                 // an arc from the top clockwise
@@ -356,7 +360,7 @@ impl App {
                             // inside — the icon of the action (copying / moving), for a question — a file with a
                             // question mark; when paused the icon is the same but yellow (a pause icon would read as
                             // a “pause” button)
-                            let icon = if failing { "triangle-alert" } else if asking { "file-question" } else { match pr.kind { crate::copier::Kind::Copy => "copy", crate::copier::Kind::Move => "move", _ => "eraser" } };
+                            let icon = if failing { "triangle-alert" } else if asking { "file-question" } else { match pr.kind { crate::copier::Kind::Copy => "copy", crate::copier::Kind::Move => "move", crate::copier::Kind::Extract => "archive", _ => "eraser" } };
                             if let Some(t) = crate::menuicons::icon_color(ui.ctx(), icon, if stopped { crate::menuicons::tone_color(crate::menuicons::Tone::Yellow) } else { pl.text }) {
                                 p.image(t, egui::Rect::from_center_size(c, vec2(12.0, 12.0)), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                             }

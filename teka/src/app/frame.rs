@@ -247,6 +247,7 @@ impl App {
             list_mono: self.nav.list_mono,
             list_bright: self.nav.list_bright,
             slow_rename: self.nav.slow_rename,
+            empty_dbl_up: self.nav.empty_dbl_up,
             icon_click: self.nav.list_icon_click,
             power: self.nav.power_select,
             drive_buttons: self.nav.drive_buttons,
@@ -334,6 +335,9 @@ impl App {
                 let overlay = self.dialog.is_some() || self.settings.is_some() || self.sync.as_ref().is_some_and(|w| !w.docked) || self.dupes.is_some() || self.props.is_some() || self.backup_win.is_some();
                 let save = self.viewer.ui(ui, e, &mut self.thumbs, pending, &mut tf, overlay);
                 self.text_focus |= tf;
+                if let Some((arc, file)) = self.viewer.ask_key.take() {
+                    self.actions.push(Action::ArcKey(arc, Some(file)));
+                }
                 if let Some(m) = save {
                     let name = m.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     self.jobs.submit(crate::tr!("Властивості «{name}»", name), move || {
@@ -536,7 +540,7 @@ impl App {
             return;
         }
         // files in archives and on servers do not exist on disk — they can be dragged only inside Teka
-        if !pl.paths.iter().any(|p| p.exists()) {
+        if !pl.paths.iter().any(|p| win::there(p)) {
             return;
         }
         let paths = pl.paths.clone();
@@ -607,11 +611,12 @@ impl App {
     /// Everything that belongs to one window: keys, menus, panes, dialogs, actions (0.28 — for the second window
     /// too).
     pub(super) fn window_body(&mut self, root: &mut egui::Ui, ctx: &egui::Context, main: bool) {
+        self.open_waiting();
         crate::ctxmenu::DUAL.store(self.dual, std::sync::atomic::Ordering::Relaxed);
         self.sync_linked();
         self.ensure_loaded();
         // the window in use — dialogs go there (while a dialog is open, it does not “jump” over)
-        let modal = self.dialog.is_some() || self.replace_name.is_some() || crate::copier::current().is_some_and(|c| c.conflict.lock().unwrap().is_some() || c.failure.lock().unwrap().is_some());
+        let modal = self.dialog.is_some() || self.replace_name.is_some() || crate::copier::current().is_some_and(|c| c.conflict.lock().unwrap_or_else(|e| e.into_inner()).is_some() || c.failure.lock().unwrap_or_else(|e| e.into_inner()).is_some());
         if !modal && ctx.input(|i| i.viewport().focused == Some(true)) {
             self.ui_win = self.cur_win();
         }
@@ -622,7 +627,7 @@ impl App {
 
         self.menu_bar(root);
         self.actions.extend(menubar::take_menu_clicks());
-        if let Some(k) = menubar::missed_item() {
+        if let Some(k) = menubar::missed_item(ctx.viewport_id()) {
             self.status(crate::tr!("Пункту меню «{}» зараз немає", crate::i18n::saved(&k)));
         }
         if let Some((g, order)) = menubar::take_menu_reorder() {
@@ -708,7 +713,8 @@ impl App {
             Some(BackupOut::Close) => self.backup_win = None,
             Some(BackupOut::Save { name, note, groups, pass }) => {
                 self.save_config();
-                let r = crate::backups::save(&crate::settings::backup_dir(), &name, &groups, &note, pass.as_deref());
+                let dir = crate::settings::backup_dir();
+                let r = if win::stands(&dir).is_none() { Err(crate::tr!("«{}» не відповідає", dir.display())) } else { crate::backups::save(&dir, &name, &groups, &note, pass.as_deref()) };
                 if let Some(w) = &mut self.backup_win {
                     w.msg = Some(match &r {
                         Ok(p) => (crate::tr!("Резервну копію збережено: {}", p.display()), true),
@@ -718,9 +724,19 @@ impl App {
                 }
             }
             Some(BackupOut::Restore { path, groups, replace, pass }) => {
+                if win::stands(&path).is_none() {
+                    if let Some(w) = &mut self.backup_win {
+                        w.msg = Some((crate::tr!("«{}» не відповідає", path.display()), false));
+                    }
+                    return;
+                }
                 self.save_config();
                 let r = crate::backups::restore(&path, &groups, replace, &pass);
-                self.after_restore(r, crate::i18n::t("Налаштування відновлено з копії"));
+                let held = r == Ok(true);
+                self.after_restore(r.map(drop), if held { crate::i18n::t("Налаштування відновлено. Сценарії подій, зовнішні декодери й доступ інших програм із копії вимкнено: перегляньте їх і ввімкніть самі, якщо довіряєте.") } else { crate::i18n::t("Налаштування відновлено з копії") });
+                if let (true, Some(w)) = (held, &mut self.backup_win) {
+                    w.msg = Some((crate::i18n::t("Налаштування відновлено. Сценарії подій, зовнішні декодери й доступ інших програм із копії вимкнено: перегляньте їх і ввімкніть самі, якщо довіряєте.").into(), true));
+                }
             }
             Some(BackupOut::Reset(keep)) => {
                 self.save_config();
@@ -784,16 +800,32 @@ impl App {
                 self.sync_out(o);
             }
         }
+        // “still going on” would no longer be true
+        if crate::copier::current().is_none() && self.jobs.busy() == 0 && !self.prints() {
+            if let Some(Dialog::Confirm { text, then: ConfirmThen::Quit, danger, .. }) = &mut self.dialog {
+                *text = crate::i18n::t("Роботу тим часом закінчено, «Теку» можна закривати.").into();
+                *danger = false;
+            }
+        }
         // the copy progress window (or the progress on the toolbar — “Settings → Copying”)
         if let Some(pr) = crate::copier::current() {
             if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("copywin-reopen"))).is_some() {
                 self.copy_win.reopen();
+                // “the window comes back if …” would lie over its buttons
+                let hint = crate::i18n::t("Робота триває. Вікно повернеться, якщо клацнути кільце з відсотками вгорі, поруч із «Довідкою»");
+                self.status.take_if(|s| s.0 == hint);
             }
             self.copy_win.notice_conflict(&pr);
+            // in a small window it covered the buttons of a question, such as “Do not close”
+            let covers = self.dialog.is_some();
             match self.copy_win.place(&pr, self.nav.copy_progress == 0) {
+                crate::copywin::Place::Window if covers => drop(self.copy_win.sample(ctx, &pr)),
+                crate::copywin::Place::Toolbar => drop(self.copy_win.sample(ctx, &pr)),
                 crate::copywin::Place::Window => {
                     let q = self.jobs.queued_titles();
-                    self.copy_win.ui(ctx, &pr, &q);
+                    if self.copy_win.ui(ctx, &pr, &q) {
+                        self.status(crate::i18n::t("Робота триває. Вікно повернеться, якщо клацнути кільце з відсотками вгорі, поруч із «Довідкою»"));
+                    }
                 }
                 // whether it takes long is seen only from frame to frame
                 crate::copywin::Place::Nowhere if !pr.waiting() => ctx.request_repaint_after(Duration::from_millis(50)),
@@ -840,7 +872,14 @@ impl App {
             }
             match o {
                 Some(crate::settings::SettingsOut::Close) => self.settings = None,
-                Some(crate::settings::SettingsOut::Changed(s)) => {
+                Some(crate::settings::SettingsOut::Changed(b)) => {
+                    // only what the window has changed: the rest may have been changed beside it
+                    let (mut s, before) = *b;
+                    macro_rules! keep {
+                        ($($f:ident = $now:expr),*) => { $(if s.$f == before.$f { s.$f = $now.clone(); })* };
+                    }
+                    keep!(theme = self.theme, toolbar_hidden = self.toolbar_hidden, toolbar_order = self.toolbar_order, custom = self.custom, hotkey = self.hotkey_on, keys = self.keymap, image_viewer = self.image_viewer, toolbar_size = self.toolbar_size, folder_sizes = self.folder_sizes, saved_formats = self.formats.saved);
+                    s.nav = crate::settings::over(&self.nav, s.nav, &before.nav);
                     if s.theme != self.theme {
                         crate::theme::apply(ctx, &s.theme);
                     }
@@ -952,12 +991,8 @@ impl App {
                         Err(e) => self.status(e),
                     }
                 }
-                Some(crate::settings::SettingsOut::RestartAdmin) => {
-                    self.save_config();
-                    crate::config::flush();
-                    self.status(crate::i18n::t("Запит прав адміністратора…"));
-                    crate::system::restart_as_admin(ctx);
-                }
+                // (the way of the menu: it does not cut a copy or a renaming in two)
+                Some(crate::settings::SettingsOut::RestartAdmin) => self.actions.push(Action::RestartAdmin),
                 None => {}
             }
         }

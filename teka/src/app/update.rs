@@ -8,7 +8,23 @@ fn plain_notes(s: &str) -> String {
     s.replace("**", "").replace('`', "").lines().map(|l| l.strip_prefix("- ").map_or(l.to_string(), |r| format!("• {r}")).replace('*', "")).collect::<Vec<_>>().join("\n")
 }
 
+/// The portable fork is updated by merging and building in its checkout.
+fn fork_update_script() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.file_name()?.to_str()?.eq_ignore_ascii_case("Teka-Thai-v3.exe")
+        .then(|| exe.with_file_name("Update-V3.cmd"))
+}
+
 impl App {
+    fn launch_fork_updater(&mut self, script: &std::path::Path) -> bool {
+        if script.is_file() && crate::win::run_verb("open", &script.to_string_lossy(), "", script.parent()) {
+            return true;
+        }
+        self.status(crate::tr!("Не вдалося запустити «{}»", script.display()));
+        false
+    }
+
+
     /// The crash log window (0.44.4): after a crash — the entry of the previous run, from the menu — the whole log.
     /// Nothing is sent by itself: “Report on GitHub” opens the page of a new issue with the report already filled
     /// in.
@@ -102,12 +118,28 @@ impl App {
     pub(super) fn update_steps(&mut self) {
         match crate::update::state() {
             // the file is ready: save the settings, replace the exe, start the new version
+            // (a restart would cut a copy, a move or the unpacking in two: it waits)
+            State::Ready(_) | State::Applied if self.prints() || self.renaming.is_some() || self.jobs.busy() > 0 || crate::copier::current().is_some() => {}
             State::Ready(r) => {
-                self.save_config();
-                crate::config::flush();
-                if self.nav.backup_auto {
-                    let _ = crate::settings::auto_backup(self.nav.backup_keep as usize, 0, true);
+                if self.update_backup.is_none() {
+                    self.save_config();
+                    crate::config::flush();
                 }
+                if self.nav.backup_auto {
+                    let keep = self.nav.backup_keep as usize;
+                    // its folder may be on a server that is off: that must hold neither the window nor the update
+                    let (made, since) = self.update_backup.get_or_insert_with(|| {
+                        std::thread::spawn(|| {
+                            std::thread::sleep(Duration::from_secs(10));
+                            win::wake();
+                        });
+                        (win::Late::read(move || drop(crate::settings::auto_backup(keep, 0, true))), Instant::now())
+                    });
+                    if made.get().is_none() && since.elapsed() < Duration::from_secs(10) {
+                        return;
+                    }
+                }
+                self.update_backup = None;
                 crate::update::apply_async(r);
             }
             State::Applied => {
@@ -147,7 +179,17 @@ impl App {
                 }
                 State::UpToDate => {
                     ui.label(crate::tr!("Встановлено останню версію — {cur}.", cur));
-                    close |= dialog_buttons(ui, None, crate::i18n::t("Закрити"), |_| {}).is_some();
+                    let script = fork_update_script();
+                    let update = script.as_ref().map(|_| ("Update-V3.cmd", true));
+                    match dialog_buttons(ui, update, crate::i18n::t("Закрити"), |_| {}) {
+                        Some(true) => {
+                            if let Some(script) = script {
+                                close = self.launch_fork_updater(&script);
+                            }
+                        }
+                        Some(false) => close = true,
+                        None => {}
+                    }
                 }
                 State::Available(r) => {
                     ui.heading(crate::tr!("Доступна «Тека» {}", r.version));
@@ -160,10 +202,22 @@ impl App {
                         });
                     }
                     let mut skip = false;
-                    match dialog_buttons(ui, Some((crate::i18n::t("⬇ Оновити й перезапустити").trim_start_matches('⬇'), true)), crate::i18n::t("Пізніше"), |ui| {
+                    let script = fork_update_script();
+                    let update_label = if script.is_some() {
+                        "Update-V3.cmd"
+                    } else {
+                        crate::i18n::t("⬇ Оновити й перезапустити").trim_start_matches('⬇')
+                    };
+                    match dialog_buttons(ui, Some((update_label, true)), crate::i18n::t("Пізніше"), |ui| {
                         skip = ui.button(crate::i18n::t("Пропустити цю версію")).on_hover_text(crate::i18n::t("Не нагадувати про цю версію під час запуску. «Довідка → Перевірити оновлення» покаже її знову.")).clicked();
                     }) {
-                        Some(true) => crate::update::download(r.clone()),
+                        Some(true) => {
+                            if let Some(script) = script {
+                                close = self.launch_fork_updater(&script);
+                            } else {
+                                crate::update::download(r.clone());
+                            }
+                        }
                         Some(false) => close = true,
                         None => {}
                     }
@@ -184,7 +238,12 @@ impl App {
                         crate::update::cancel();
                     }
                 }
-                State::Ready(_) | State::Applied => {}
+                State::Ready(_) | State::Applied => {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new());
+                        ui.label(crate::i18n::t("Оновлення завантажено. «Тека» перезапуститься, щойно закінчить те, що зараз триває."));
+                    });
+                }
                 State::Applying(r) => {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new());

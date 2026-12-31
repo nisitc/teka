@@ -90,11 +90,12 @@ impl App {
                 f.view = ViewMode::Thumbs;
             }),
             Action::ComputeSizes => {
-                let dirs: Vec<PathBuf> = self.sel().into_iter().filter(|p| p.is_dir()).collect();
+                let dirs: Vec<PathBuf> = self.sel().into_iter().filter(|p| win::stands(p) == Some(win::Kind::Dir)).collect();
                 self.sizes.forget(&dirs); // asked to count — count again
                 self.manual_sizes.extend(dirs);
                 self.sizes_dirty = true;
             }
+            Action::ArcKey(arc, file) => self.ask_key(arc, file, AfterKey::Nothing),
             Action::OpenArchiver(z) => {
                 let own = Some(PathBuf::from(&self.nav.archive_app)).filter(|p| p.is_file());
                 match own.or_else(|| crate::archive::archivers().into_iter().next().map(|a| a.1)) {
@@ -168,7 +169,7 @@ impl App {
                 }
             }
             Action::FormatMakeDefault => {
-                self.formats.default = self.tab(p).fmt.clone();
+                self.formats.default = self.tab(p).fmt.clone().plain();
                 self.save_config();
                 self.status(crate::i18n::t("Цей формат тепер типовий для нових вкладок і тек"));
             }

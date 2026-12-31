@@ -44,10 +44,12 @@ pub struct Cx<'a> {
     /// Checkbox mode (ticks for selecting).
     pub checkboxes: bool,
     /// Values of additional columns that are not there yet: (path, column) — App passes them to `ColLoader`.
-    pub col_req: &'a mut Vec<(PathBuf, SortKey)>,
+    pub col_req: &'a mut Vec<(PathBuf, SortKey, (u64, Option<std::time::SystemTime>))>,
     /// How to show labels (see NavPrefs::label_style).
     pub label_style: u8,
     pub slow_rename: bool,
+    /// A double click on an empty spot of the file list goes up one level (`NavPrefs::empty_dbl_up`).
+    pub empty_dbl_up: bool,
     /// A click on an icon: expand a folder in place, open a file (`NavPrefs::list_icon_click`).
     pub icon_click: bool,
     /// List font: size (%) and monospaced.
@@ -157,15 +159,34 @@ pub fn pane_ui(ui: &mut Ui, pi: usize, pane: &mut Pane, cx: &mut Cx) {
                         if e == crate::pane::READING.t() {
                             busy(ui, tab.uid, e);
                         } else {
+                            let locked = *e == crate::arckey::need() || *e == crate::arckey::wrong();
                             ui.colored_label(crate::theme::pal().error, format!("⚠ {e}"));
                             ui.add_space(6.0);
+                            if locked && ui.button(crate::i18n::t("Ввести пароль…")).clicked() {
+                                cx.actions.push(Action::ArcKey(z.clone(), None));
+                            }
                             if ui.button(crate::i18n::t("Відкрити в архіваторі")).clicked() {
                                 cx.actions.push(Action::OpenArchiver(z.clone()));
                             }
                         }
                     });
                 } else {
-                    crate::list::list_view(ui, pi, tab, cx, z.parent().unwrap_or(Path::new("")), true, None)
+                    // some files open only with a password
+                    if crate::arckey::asks(&z) {
+                        egui::Frame::default().fill(crate::theme::pal().toolbar).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.set_width(ui.available_width());
+                                crate::app::dialog_style(ui);
+                                if ui.button(crate::i18n::t("Ввести пароль…")).clicked() {
+                                    cx.actions.push(Action::ArcKey(z.clone(), None));
+                                }
+                                ui.add(egui::Label::new(crate::i18n::t("Файли в цьому архіві зашифровано.")).truncate());
+                            });
+                        });
+                    }
+                    // (the list takes all of its place for clicks beside the files: the line above it is not a part of that)
+                    let rest = ui.available_rect_before_wrap();
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| crate::list::list_view(ui, pi, tab, cx, z.parent().unwrap_or(Path::new("")), true, None)).inner
                 }
             }
             Loc::Ftp(..) | Loc::Recycle | Loc::Network(_) => {
@@ -1162,6 +1183,11 @@ fn status_line(ui: &mut Ui, tab: &Tab, cx: &Cx) {
             if sn > 0 {
                 s += &crate::tr!("  ·  обрано {} ({})", sn, fmt_size(ssize));
             }
+            // a collection with files on a server that has not answered yet
+            if tab.reading {
+                s += "  ·  ";
+                s += crate::pane::READING.t();
+            }
             if !tab.filter.is_empty() {
                 s += &crate::tr!("  ·  фільтр «{}»", tab.filter);
             }
@@ -1173,6 +1199,8 @@ fn status_line(ui: &mut Ui, tab: &Tab, cx: &Cx) {
                 s = format!("{}: {s}", if flat { crate::i18n::t("Усі файли") } else { crate::i18n::t("Знайдено") });
                 s += &if si.running {
                     crate::tr!("  ·  шукаю… переглянуто {}", plural(si.dirs as usize, crate::i18n::t("теку"), crate::i18n::t("теки"), crate::i18n::t("тек")))
+                } else if si.stopped {
+                    crate::tr!("  ·  пошук зупинено, переглянуто {}", plural(si.dirs as usize, crate::i18n::t("теку"), crate::i18n::t("теки"), crate::i18n::t("тек")))
                 } else {
                     crate::tr!("  ·  пошук завершено, переглянуто {}", plural(si.dirs as usize, crate::i18n::t("теку"), crate::i18n::t("теки"), crate::i18n::t("тек")))
                 };
@@ -1598,7 +1626,7 @@ static PC_LISTS: std::sync::Mutex<Option<PcLists>> = std::sync::Mutex::new(None)
 /// the screen, it is read again (the old one stays visible).
 fn pc_list(dir: &Path, hidden: bool) -> Option<Arc<Vec<Entry>>> {
     let key = (dir.to_path_buf(), hidden);
-    let mut g = PC_LISTS.lock().unwrap();
+    let mut g = PC_LISTS.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_default();
     let slot = m.entry(key.clone()).or_insert((std::time::Instant::now(), None, false));
     if !slot.2 && (slot.1.is_none() || slot.0.elapsed() > std::time::Duration::from_secs(5)) {
@@ -1608,7 +1636,7 @@ fn pc_list(dir: &Path, hidden: bool) -> Option<Arc<Vec<Entry>>> {
             let mut types = crate::model::TypeNames::default();
             let mut v = crate::model::list_dir(&key.0, key.1, &mut types).unwrap_or_default();
             crate::model::sort_entries(&mut v, SortKey::Name, true);
-            if let Some(m) = PC_LISTS.lock().unwrap().as_mut() {
+            if let Some(m) = PC_LISTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.insert(key, (std::time::Instant::now(), Some(Arc::new(v)), false));
             }
             crate::win::wake();

@@ -29,6 +29,25 @@ pub const TOOLBAR: &[(&str, crate::i18n::TextKey)] = &[
     ("terminal", k!("Термінал")),
 ];
 
+/// A name for a new button: they are told apart by it.
+fn free_label(all: &[CustomCmd]) -> String {
+    let name = crate::i18n::t("Нова кнопка");
+    std::iter::once(name.to_string()).chain((2..).map(|k| format!("{name} {k}"))).find(|n| all.iter().all(|c| c.label != *n)).unwrap_or_default()
+}
+
+/// What the window has changed, over what is true now: other things may have been changed beside it meanwhile (a format of a folder, the
+/// order of a menu), and “Apply” brought back their old state until 0.59.
+pub fn over(now: &crate::config::NavPrefs, new: crate::config::NavPrefs, before: &crate::config::NavPrefs) -> crate::config::NavPrefs {
+    let v = |n: &crate::config::NavPrefs| serde_json::to_value(n).ok();
+    let (Some(serde_json::Value::Object(mut out)), Some(a), Some(b)) = (v(now), v(&new), v(before)) else { return new };
+    for (k, x) in a.as_object().into_iter().flatten() {
+        if b.get(k) != Some(x) {
+            out.insert(k.clone(), x.clone());
+        }
+    }
+    serde_json::from_value(serde_json::Value::Object(out)).unwrap_or(new)
+}
+
 /// Toolbar buttons in the given order: the saved order (only valid ids), then new built-in ones and custom buttons.
 /// A custom button is “c:label”.
 pub fn toolbar_items(order: &[String], custom: &[CustomCmd]) -> Vec<String> {
@@ -106,7 +125,9 @@ pub fn set_backup_dir(d: &str) {
 pub fn default_backup_dir() -> std::path::PathBuf {
     let dir = crate::config::path().with_file_name(BACKUP_DIR);
     if !dir.exists() {
-        for old in ["Резервні копії налаштувань", crate::i18n::t("Резервні копії налаштувань")] {
+        // (a translation may come from anybody: only a name, never a way to another folder)
+        let plain = |n: &&str| std::path::Path::new(n).components().count() == 1 && !n.contains(['\\', '/', ':']) && !n.starts_with('.');
+        for old in ["Резервні копії налаштувань", crate::i18n::t("Резервні копії налаштувань")].into_iter().filter(plain) {
             let o = dir.with_file_name(old);
             if o.is_dir() && std::fs::rename(&o, &dir).is_ok() {
                 break;
@@ -146,14 +167,14 @@ fn export_named(prefix: &str) -> Result<std::path::PathBuf, String> {
 static AUTO: std::sync::Mutex<(bool, u32, u32)> = std::sync::Mutex::new((false, 1, 10));
 
 pub fn set_auto_backup(on: bool, days: u32, keep: u32) {
-    *AUTO.lock().unwrap() = (on, days, keep);
+    *AUTO.lock().unwrap_or_else(|e| e.into_inner()) = (on, days, keep);
 }
 
 /// A background thread: a check at start-up and then every hour — a Teka that runs for weeks in background mode
 /// makes its backups in time too.
 pub fn start_auto_backup() {
     std::thread::spawn(|| loop {
-        let (on, days, keep) = *AUTO.lock().unwrap();
+        let (on, days, keep) = *AUTO.lock().unwrap_or_else(|e| e.into_inner());
         if on && days > 0 {
             let _ = auto_backup(keep as usize, days, false);
         }
@@ -194,7 +215,8 @@ pub fn auto_backup(keep: usize, days: u32, force: bool) -> Result<Option<std::pa
 
 pub enum SettingsOut {
     /// The settings were changed (apply and save).
-    Changed(Settings),
+    /// What it says now, and what it said before the change.
+    Changed(Box<(Settings, Settings)>),
     Close,
     ExplorerReplace(bool),
     /// Register Teka for archives and open “Default apps”.
@@ -243,10 +265,13 @@ pub struct SettingsWin {
     own_lang: extra::OwnLang,
     /// “Encryption of backups”: the password being typed (None — the fields are closed) and what came of it.
     lock: Option<crate::backupwin::PassForm>,
+    /// “Switch off” has been pressed once, and it has been said what that means for the old backups.
+    lock_off: bool,
     lock_msg: Option<(String, bool)>,
     lock_on: bool,
     /// Backups without a password in the folder, and the work of giving them one.
     lock_open: Vec<std::path::PathBuf>,
+    lock_read: Option<crate::win::Late<Vec<std::path::PathBuf>>>,
     lock_job: Option<std::sync::Arc<std::sync::Mutex<Option<(usize, Option<String>)>>>>,
 }
 
@@ -282,6 +307,16 @@ const CATS: &[(crate::i18n::TextKey, crate::i18n::TextKey, crate::i18n::TextKey,
     (k!("Додатково"), k!("Інші програми й помічники"), k!("mcp api json командний рядок команди скрипт автоматизація помічник ші claude autohotkey керування ззовні"), 28),
 ];
 
+/// The page with the language.
+const LANG_PAGE: u8 = 6;
+
+/// The name of a page. The one with the language says “Language” too when Teka speaks another language than Windows: who cannot
+/// read it finds the way back.
+fn page_name(c: &(crate::i18n::TextKey, crate::i18n::TextKey, crate::i18n::TextKey, u8)) -> String {
+    let (code, name) = (crate::i18n::code(), c.1.t());
+    if c.3 == LANG_PAGE && code != "en" && code != crate::i18n::system_lang() { format!("{name} (Language)") } else { name.to_string() }
+}
+
 /// Page groups and their icons (the order is as in `CATS`).
 const GROUPS: &[(crate::i18n::TextKey, &str)] = &[
     (k!("Інтерфейс"), "palette"),
@@ -299,9 +334,11 @@ impl SettingsWin {
         SettingsWin {
             own_lang: Default::default(),
             lock: None,
+            lock_off: false,
             lock_msg: crate::seal::kept().err().map(|e| (e, false)),
             lock_on: crate::seal::is_on(),
-            lock_open: if crate::seal::is_on() { crate::backups::open_ones(&backup_dir()) } else { Vec::new() },
+            lock_open: Vec::new(),
+            lock_read: crate::seal::is_on().then(basic::read_open),
             lock_job: None,
             applied: s.clone(),
             s,
@@ -362,6 +399,7 @@ impl SettingsWin {
                 n.checkboxes = dn.checkboxes;
                 n.info_tips = dn.info_tips;
                 n.slow_rename = dn.slow_rename;
+                n.empty_dbl_up = dn.empty_dbl_up;
                 n.list_icon_click = dn.list_icon_click;
                 n.pc_expand = dn.pc_expand;
                 n.bar_percent = dn.bar_percent;
@@ -523,15 +561,15 @@ impl SettingsWin {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let size = egui::vec2(104.0, 28.0);
                         if ui.add_enabled(dirty, egui::Button::new(crate::i18n::t("Застосувати")).min_size(size)).clicked() {
-                            self.applied = self.s.clone();
-                            out = Some(SettingsOut::Changed(self.s.clone()));
+                            let before = std::mem::replace(&mut self.applied, self.s.clone());
+                            out = Some(SettingsOut::Changed(Box::new((self.s.clone(), before))));
                         }
                         if ui.add(egui::Button::new(crate::i18n::t("Скасувати")).min_size(size)).clicked() {
                             out = Some(SettingsOut::Close);
                         }
                         if ui.add(crate::app::main_button("OK").min_size(size)).clicked() {
                             self.close_after = true;
-                            out = Some(if dirty { SettingsOut::Changed(self.s.clone()) } else { SettingsOut::Close });
+                            out = Some(if dirty { SettingsOut::Changed(Box::new((self.s.clone(), self.applied.clone()))) } else { SettingsOut::Close });
                         }
                     });
                 });
@@ -618,7 +656,12 @@ impl SettingsWin {
             }
             if open {
                 for c in CATS.iter().filter(|c| c.0 == *group) {
-                    if look::nav_row(ui, None, c.1.t(), self.page == c.3, false, 25.0, None).clicked() {
+                    let r = look::nav_row(ui, None, &page_name(c), self.page == c.3, false, 25.0, None);
+                    if let Some(t) = crate::menuicons::icon_color(ui.ctx(), "globe", crate::theme::pal().accent).filter(|_| c.3 == LANG_PAGE) {
+                        let at = egui::Rect::from_center_size(egui::pos2(r.rect.right() - 14.0, r.rect.center().y), egui::Vec2::splat(15.0));
+                        ui.painter().image(t, at, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                    }
+                    if r.clicked() {
                         self.page = c.3;
                     }
                 }
@@ -830,10 +873,17 @@ impl SettingsWin {
                     match std::fs::read_to_string(&p).ok().and_then(|s| crate::theme::from_file(&s)) {
                         Some((c, accent)) => {
                             // an imported theme goes to the saved ones at once too
-                            let saved = CustomTheme { accent: accent.or(Some(self.s.theme.accent)), ..c.clone() };
-                            match self.s.theme.saved.iter_mut().find(|x| x.name.trim() == c.name.trim()) {
-                                Some(x) => *x = saved,
-                                None => self.s.theme.saved.push(saved),
+                            let mut c = c;
+                            let mut saved = CustomTheme { accent: accent.or(Some(self.s.theme.accent)), ..c.clone() };
+                            // another one of this name stays
+                            let all = &mut self.s.theme.saved;
+                            if !all.contains(&saved) {
+                                let name = c.name.trim().to_string();
+                                if let Some(n) = std::iter::once(name.clone()).chain((2..).map(|k| format!("{name} ({k})"))).find(|n| all.iter().all(|x| x.name.trim() != n)) {
+                                    c.name = n.clone();
+                                    saved.name = n;
+                                }
+                                all.push(saved);
                             }
                             self.s.theme.custom = c;
                             if let Some(a) = accent {
@@ -1013,7 +1063,7 @@ impl SettingsWin {
                     });
                 });
                 if new {
-                    example = Some(CustomCmd { label: crate::i18n::t("Нова кнопка").into(), program: String::new(), args: "{path}".into(), ..Default::default() });
+                    example = Some(CustomCmd { label: free_label(&self.s.custom), program: String::new(), args: "{path}".into(), ..Default::default() });
                 }
                 self.s.custom.extend(example);
             }
@@ -1248,6 +1298,7 @@ impl SettingsWin {
                 egui::ComboBox::from_id_salt("ui-lang").selected_text(shown(&n.lang)).width(220.0).height(420.0).show_ui(ui, |ui| {
                     ui.selectable_value(&mut n.lang, String::new(), shown(""));
                     for l in crate::i18n::LANGS {
+                        crate::cjk::note(l.1);
                         ui.selectable_value(&mut n.lang, l.0.to_string(), l.1);
                     }
                     for f in files.iter().filter(|f| crate::i18n::LANGS.iter().all(|l| l.0 != f.code)) {
@@ -1262,6 +1313,7 @@ impl SettingsWin {
                 check(ui, &mut n.checkboxes, crate::i18n::t("Режим прапорців (галочка біля кожного файлу)"));
                 check(ui, &mut n.info_tips, crate::i18n::t("Підказки при наведенні на файл (тип, розмір, дати, мініатюра фото)"));
                 check(ui, &mut n.slow_rename, crate::i18n::t("Повільний подвійний клік по назві — перейменувати"));
+                check(ui, &mut n.empty_dbl_up, crate::i18n::t("Подвійний клік по порожньому місцю списку — на рівень вище"));
                 check(ui, &mut n.list_icon_click, crate::i18n::t("Клік по значку в таблиці: теку розгорнути на місці, файл відкрити"));
                 let r = check(ui, &mut n.power_select, crate::i18n::t("Режим Power: клік і стрілки не скидають виділення (виділяють клік, пробіл, Insert)"));
                 crate::app::help_after(ui, &r, crate::i18n::t("Кожен клік додає файл до вибраних або прибирає з них, ніби затиснуто Ctrl. Зняти все — клік по порожньому місцю списку."));
@@ -1474,7 +1526,7 @@ impl SettingsWin {
             }
             15 => {
                 head(ui, crate::i18n::t("Розміри тек"));
-                check(ui, &mut self.s.folder_sizes, crate::i18n::t("Обчислювати розміри тек автоматично (у фоні, для видимих панелей)"));
+                check(ui, &mut self.s.folder_sizes, crate::i18n::t("Обчислювати розміри тек автоматично (у фоні, лише в активній панелі)"));
                 let n = &mut self.s.nav;
                 ui.add_enabled_ui(self.s.folder_sizes, |ui| {
                     check(ui, &mut n.sizes_local, crate::i18n::t("Лише на локальних дисках (не мережа, не флешки й картки)"));
@@ -1520,6 +1572,19 @@ impl SettingsWin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// “Apply” brings only what the window has changed.
+    #[test]
+    fn apply_leaves_the_rest() {
+        let before = crate::config::NavPrefs::default();
+        let mut now = before.clone();
+        now.update_skip = "0.9".into(); // changed beside the window
+        let mut new = before.clone();
+        new.checkboxes = !before.checkboxes;
+        let got = over(&now, new, &before);
+        assert!(got.update_skip == "0.9" && got.checkboxes != before.checkboxes);
+        assert_eq!(free_label(&[CustomCmd { label: crate::i18n::t("Нова кнопка").into(), ..Default::default() }]), format!("{} 2", crate::i18n::t("Нова кнопка")));
+    }
 
     #[test]
     fn import_rejects_foreign_json() {

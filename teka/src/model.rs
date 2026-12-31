@@ -84,6 +84,8 @@ impl Entry {
     pub fn size_val(&self) -> Option<u64> {
         if self.is_dir {
             self.dir_size
+        } else if self.attrs & ATTR_UNKNOWN != 0 {
+            None
         } else {
             Some(self.size)
         }
@@ -97,6 +99,9 @@ pub struct TypeNames(HashMap<String, String>);
 /// Set in `Entry::attrs` beside the attributes of Windows (it uses no such bit): a symbolic link or a junction. The attribute
 /// “reparse point” alone says nothing, files of a cloud have it too.
 pub const ATTR_LINK: u32 = 0x4000_0000;
+
+/// Also a bit of our own: only the name is known, the drive has not answered yet (a file of a collection).
+pub const ATTR_UNKNOWN: u32 = 0x8000_0000;
 
 impl TypeNames {
     /// The type of an item: a link is called a link.
@@ -303,7 +308,7 @@ pub fn list_dir_bg(dir: PathBuf, expanded: std::collections::HashSet<PathBuf>, s
         win::com_init();
         // type names are shared by all reads: asking Windows for them anew for every folder takes long
         static TYPES: std::sync::Mutex<Option<TypeNames>> = std::sync::Mutex::new(None);
-        let mut types = TYPES.lock().unwrap().clone().unwrap_or_default();
+        let mut types = TYPES.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
         // a saved but not connected network drive — connect it first
         let r = win::connect_net_drive(&dir).and_then(|_| list_dir(&dir, show_hidden, &mut types));
         win::note_net_error(&dir, r.as_ref().err());
@@ -317,7 +322,7 @@ pub fn list_dir_bg(dir: PathBuf, expanded: std::collections::HashSet<PathBuf>, s
         });
         let _ = tx.send(r);
         win::wake();
-        TYPES.lock().unwrap().get_or_insert_default().0.extend(types.0);
+        TYPES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().0.extend(types.0);
     });
     rx
 }
@@ -347,7 +352,7 @@ pub fn list_subdirs_bg(dir: &Path, show_hidden: bool) -> Option<Vec<(String, Pat
     }
     let local = !win::is_net_path(dir);
     let key = (dir.to_path_buf(), show_hidden);
-    let mut m = SUBS.lock().unwrap();
+    let mut m = SUBS.lock().unwrap_or_else(|e| e.into_inner());
     let (subs, read) = match m.get(&key) {
         // an empty list could be because the computer did not answer — ask more often
         Some((s, at)) => (s.clone(), at.is_some_and(|t| t.elapsed() > Duration::from_secs(if local { 2 } else if s.as_ref().is_some_and(|v| !v.is_empty()) { 60 } else { 15 }))),
@@ -358,7 +363,7 @@ pub fn list_subdirs_bg(dir: &Path, show_hidden: bool) -> Option<Vec<(String, Pat
         std::thread::spawn(move || {
             win::com_init();
             let v = list_subdirs(&key.0, key.1);
-            SUBS.lock().unwrap().insert(key, (Some(v), Some(Instant::now())));
+            SUBS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (Some(v), Some(Instant::now())));
             win::wake();
         });
     }
