@@ -866,7 +866,21 @@ fn render(page: &PdfPage, size: Vec2, job: &Job) -> windows::core::Result<Option
     let mut data = vec![0u8; got as usize];
     from.ReadBytes(&mut data)?;
     let _ = out.cast::<IClosable>().and_then(|c| c.Close());
-    Ok(bmp(&data))
+    // WinRT takes DIPs and may return a bitmap scaled by Windows. Tiles
+    // and the texture budget use physical pixels, so normalize the output.
+    let target = [r - l, b - t];
+    Ok(bmp(&data).and_then(|img| {
+        let [width, height] = img.size;
+        let [target_width, target_height] = target;
+        let target_size = [target_width as usize, target_height as usize];
+        if img.size == target_size {
+            return Some(img);
+        }
+        let bytes = img.pixels.into_iter().flat_map(|pixel| pixel.to_array()).collect();
+        let rgba = image::RgbaImage::from_raw(width as u32, height as u32, bytes)?;
+        let scaled = image::imageops::resize(&rgba, target_width, target_height, image::imageops::FilterType::Triangle);
+        Some(ColorImage::from_rgba_unmultiplied(target_size, scaled.as_raw()))
+    }))
 }
 
 /// The pixels of an uncompressed BMP of 24 or 32 bits, the two kinds the encoder of Windows writes here.
