@@ -26,6 +26,30 @@ function Run-Checked($Program, [string[]] $Arguments) {
     }
 }
 
+function Get-UpstreamTags {
+    # Windows PowerShell can turn native stderr into a terminating error.
+    # Keep Git's diagnostics in the transcript and decide by its exit code.
+    $ErrorActionPreference = 'Continue'
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        Write-Host "Checking upstream tags (attempt $attempt/3)"
+        $options = @('-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=30')
+        if ($attempt -gt 1) { $options += @('-c', 'http.version=HTTP/1.1') }
+        $result = & $gitExe @options ls-remote --tags --refs --sort=-version:refname upstream 'refs/tags/v*' 2>&1
+        $code = $LASTEXITCODE
+        foreach ($line in $result) {
+            if ($line -is [System.Management.Automation.ErrorRecord] -or $code -ne 0) {
+                Write-Host ([string]$line)
+            }
+        }
+        if ($code -eq 0) {
+            return ($result | Where-Object { $_ -is [string] })
+        }
+        Write-Host "Git ls-remote exited with code $code."
+        if ($attempt -lt 3) { Start-Sleep -Seconds (3 * $attempt) }
+    }
+    throw 'Could not read upstream tags after 3 attempts. See the Git errors above or in the update log.'
+}
+
 function Get-UpstreamRelease([string] $Tag, [string[]] $RemoteTags) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         Write-Host "Downloading $Tag from upstream (attempt $attempt/3)"
@@ -134,7 +158,7 @@ try {
     Run-Checked rustup @('run', $toolchain, 'rustc', '--version')
 
     $step = 'Find the latest stable upstream tag'
-    $tags = Run-Checked $gitExe @('ls-remote', '--tags', '--refs', '--sort=-version:refname', 'upstream', 'refs/tags/v*')
+    $tags = Get-UpstreamTags
     $release = foreach ($line in $tags) {
         if ($line -match '^([0-9a-f]+)\s+refs/tags/(v\d+\.\d+\.\d+)$') {
             @{ Hash = $Matches[1]; Tag = $Matches[2] }
