@@ -146,7 +146,7 @@ fn fetch_latest() -> Result<Option<Release>, String> {
         403 | 429 => return Err(crate::i18n::t("GitHub тимчасово обмежив запити з цієї адреси — спробуйте пізніше").into()),
         c => return Err(crate::tr!("GitHub відповів кодом {c}", c)),
     }
-    let v: Value = serde_json::from_slice(&body).map_err(|e| crate::tr!("невірна відповідь GitHub: {e}", e))?;
+    let v: Value = serde_json::from_slice(&body).map_err(|e| crate::tr!("невірна відповідь GitHub: {e}", crate::model::any_err(&e)))?;
     Ok(parse_release(&v))
 }
 
@@ -171,7 +171,7 @@ pub fn check() {
 }
 
 fn exe() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| crate::tr!("шлях програми: {e}", e))
+    std::env::current_exe().map_err(|e| crate::tr!("шлях програми: {e}", crate::model::any_err(&e)))
 }
 
 fn new_path(exe: &Path) -> PathBuf {
@@ -192,14 +192,17 @@ pub fn apply_elevated(new: &Path, exe: &Path) -> Result<(), String> {
     if !exe.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("Teka.exe")) || !new.is_file() {
         return Err(crate::i18n::t("невідомий файл").into());
     }
+    // read before: an exe that has just been written is held by the antivirus for a moment
+    let version = crate::win::file_version(new);
     let old = free_old_path(exe);
-    std::fs::rename(exe, &old).map_err(|e| crate::tr!("не вдалося відкласти стару версію: {e}", e))?;
+    std::fs::rename(exe, &old).map_err(|e| crate::tr!("не вдалося відкласти стару версію: {e}", crate::model::any_err(&e)))?;
     if let Err(e) = std::fs::copy(new, exe) {
         let _ = std::fs::rename(&old, exe);
-        return Err(crate::tr!("не вдалося поставити нову версію: {e}", e));
+        return Err(crate::tr!("не вдалося поставити нову версію: {e}", crate::model::any_err(&e)));
     }
     crate::system::delete_on_reboot(&old);
     let _ = std::fs::remove_file(new);
+    crate::install::updated(exe, version);
     Ok(())
 }
 
@@ -226,11 +229,11 @@ fn free_old_path(exe: &Path) -> PathBuf {
 
 fn sha256_file(p: &Path) -> Result<String, String> {
     use std::io::Read;
-    let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::open(p).map_err(|e| crate::model::io_err(&e))?;
     let mut h = crate::win::Hasher::new(3).ok_or(crate::i18n::t("SHA-256 недоступний"))?;
     let mut buf = vec![0u8; 1 << 16];
     loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = f.read(&mut buf).map_err(|e| crate::model::io_err(&e))?;
         if n == 0 {
             break;
         }
@@ -241,7 +244,7 @@ fn sha256_file(p: &Path) -> Result<String, String> {
 
 /// Whether the downloaded file is the one from the release: the size, SHA-256 (if known), the exe header.
 pub fn verify(p: &Path, r: &Release) -> Result<(), String> {
-    let len = std::fs::metadata(p).map_err(|e| e.to_string())?.len();
+    let len = std::fs::metadata(p).map_err(|e| crate::model::io_err(&e))?.len();
     if r.size > 0 && len != r.size {
         return Err(crate::tr!("завантажено {len} байтів замість {}", len, r.size));
     }
@@ -312,10 +315,10 @@ pub fn apply_at(exe: &Path) -> Result<(), String> {
         return Err(crate::i18n::t("завантаженого файлу немає").into());
     }
     let old = free_old_path(exe);
-    std::fs::rename(exe, &old).map_err(|e| crate::tr!("не вдалося відкласти стару версію: {e}", e))?;
+    std::fs::rename(exe, &old).map_err(|e| crate::tr!("не вдалося відкласти стару версію: {e}", crate::model::any_err(&e)))?;
     if let Err(e) = std::fs::rename(&new, exe) {
         let _ = std::fs::rename(&old, exe);
-        return Err(crate::tr!("не вдалося поставити нову версію: {e}", e));
+        return Err(crate::tr!("не вдалося поставити нову версію: {e}", crate::model::any_err(&e)));
     }
     Ok(())
 }

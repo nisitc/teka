@@ -16,6 +16,7 @@ mod update;
 mod wins;
 mod events;
 mod asks;
+mod busy;
 pub use asks::PATIENCE;
 mod load;
 mod find;
@@ -40,6 +41,7 @@ pub(crate) use menubar::menu_catalog;
 
 use crate::config::Config;
 use crate::format::{FmtSource, FolderFormat, Formats, GroupKey, ViewMode};
+use crate::i18n::TextKey;
 use crate::icons::Icons;
 use crate::model::{io_err, plural, SortKey, TypeNames};
 use crate::pane::{search_format, wild_match, InlineRename, Loc, Pane, SearchInfo, Tab};
@@ -89,7 +91,15 @@ pub struct App {
     dialog: Option<Dialog>,
     /// What is wrong with the input of the open dialog.
     dialog_err: Option<String>,
+    /// Who holds the file a copy is asking about.
+    holders: Option<busy::Busy>,
+    /// “Extract to the other pane”: the names in the archive are being read; the archive, where to.
+    /// Files another program is still giving (`virtdrop`): (their folder, where to).
+    receiving: Vec<(PathBuf, PathBuf)>,
+    extract_wait: Option<(std::sync::mpsc::Receiver<Option<Vec<PathBuf>>>, PathBuf, PathBuf)>,
     status: Option<(String, Instant)>,
+    /// What scripts of events have said lately: (event, words, when).
+    said: Vec<(String, String, Instant)>,
     jobs: Jobs,
     labels: std::collections::HashMap<String, u8>,
     status_marks: std::collections::HashMap<String, u8>,
@@ -263,13 +273,15 @@ pub struct App {
     next_win: u32,
     close_cur: bool,
     ui_win: u32,
+    /// The undo that is running (its title in the queue, what it takes back): a message says when it is over.
+    undoing: Option<(String, String)>,
+    /// A job that is told about when it has finished: its title and the message.
+    tell: Option<(String, String)>,
 }
 
 impl App {
     fn status(&mut self, s: impl Into<String>) {
-        let s: String = s.into();
-        let s = crate::i18n::t(&s).to_string();
-        self.status = Some((s, Instant::now()));
+        self.status = Some((s.into(), Instant::now()));
     }
 
     fn visible_panes(&self) -> Vec<usize> {
@@ -423,6 +435,8 @@ impl eframe::App for App {
                 // background mode: the window only hides, Teka stays in the tray
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else if !crate::background::quitting() && self.asks_before_quit() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else {
                 self.tray = None; // remove the icon before the process exits
                 self.desk = None;
@@ -438,6 +452,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
+        note_popups(ctx);
         // an in-process preview handler may have changed the thread's DPI mode — restore it
         win::keep_dpi();
         // panels open by egui's own time: the same as the one of folders (until 0.52.1 the setting did not reach them)
@@ -461,7 +476,7 @@ impl eframe::App for App {
             self.drives = win::drives_known();
             // the computer is on the network again — open the folders that could not be read
             for t in crate::app::wins::all_panes!(self).flat_map(|p| p.tabs.iter_mut()) {
-                let dead = t.error.as_deref().is_some_and(|e| e != crate::ftp::LOADING);
+                let dead = t.error.as_deref().is_some_and(|e| e != crate::ftp::LOADING.t());
                 if dead && matches!(&t.loc, Loc::Dir(d) if win::is_net_path(d) && win::net_drive_state(d).is_none() && !win::net_login_needed(d)) {
                     t.loaded = false;
                 }
@@ -511,6 +526,8 @@ impl eframe::App for App {
         self.poll_inbox();
         self.poll_searches(ctx);
         self.poll_columns();
+        self.poll_extract();
+        self.poll_received();
         self.poll_ftp(ctx);
         self.poll_net();
         self.poll_label_reads();
@@ -562,6 +579,11 @@ impl eframe::App for App {
                         self.nav.doc_dark = crate::preview::is_dark();
                         self.save_config();
                     }
+                    crate::imgview::ViewOut::Fixed(on) => {
+                        self.nav.viewer_fixed = on;
+                        self.imgviews.iter_mut().for_each(|v| v.set_fixed(on));
+                        self.save_config();
+                    }
                     crate::imgview::ViewOut::Wallpaper(p) => match set_wallpaper(&p) {
                         Ok(()) => self.status(crate::i18n::t("Шпалери змінено")),
                         Err(e) => self.status(e),
@@ -577,6 +599,10 @@ impl eframe::App for App {
                 let v = self.imgviews.remove(vi);
                 if v.monitor.is_some() && v.monitor != self.viewer_monitor {
                     self.viewer_monitor = v.monitor;
+                    self.save_config();
+                }
+                if v.is_fixed() && v.size[0] > 0.0 && v.size != self.nav.viewer_size {
+                    self.nav.viewer_size = v.size;
                     self.save_config();
                 }
             }

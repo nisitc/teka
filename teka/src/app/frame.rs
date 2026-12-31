@@ -245,6 +245,7 @@ impl App {
             label_style: self.nav.label_style,
             list_font: self.nav.list_font,
             list_mono: self.nav.list_mono,
+            list_bright: self.nav.list_bright,
             slow_rename: self.nav.slow_rename,
             icon_click: self.nav.list_icon_click,
             power: self.nav.power_select,
@@ -356,7 +357,29 @@ impl App {
             .fixed_pos(pos2(r.left() + 12.0, r.bottom() - 74.0))
             .interactable(false)
             .show(ctx, |ui| {
-                Frame::popup(ui.style()).show(ui, |ui| crate::menuicons::glabel(ui, &format!("🔍 {s}"), None, |t| RichText::new(t).strong()));
+                Frame::popup(ui.style()).show(ui, |ui| crate::menuicons::glabel(ui, crate::menuicons::raw(format!("🔍 {s}")), None, |t| RichText::new(t).strong()));
+            });
+    }
+
+    /// The last message, whole, at the bottom in the middle for some seconds. On the toolbar (until 0.56.2) it was cut off at
+    /// what mattered, and the buttons moved away under the hand.
+    pub(super) fn message(&self, ctx: &egui::Context) {
+        let Some((s, at)) = &self.status else { return };
+        // longer texts are read longer
+        let stay = Duration::from_millis((4000 + 45 * s.chars().count() as u64).clamp(6000, 14000));
+        let Some(left) = stay.checked_sub(at.elapsed()) else { return };
+        ctx.request_repaint_after(left + Duration::from_millis(20));
+        let pal = crate::theme::pal();
+        egui::Area::new(ctx.viewport_id().0.with("message"))
+            .order(egui::Order::Foreground)
+            // over the edge of the window while a question lies in the middle
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, if self.dialog.is_some() || self.replace_name.is_some() { -6.0 } else { -64.0 }])
+            .interactable(false)
+            .show(ctx, |ui| {
+                Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+                    ui.set_max_width((ctx.content_rect().width() - 80.0).clamp(200.0, 620.0));
+                    ui.add(egui::Label::new(RichText::new(s).color(pal.status)).wrap());
+                });
             });
     }
 
@@ -385,7 +408,7 @@ impl App {
             Some(d) => {
                 // `external_hover` serves the main window only; in a second window there is no payload
                 let right = payload.map_or_else(|| dragged_in_right(egui::Pos2::ZERO), |p| p.right);
-                self.actions.extend(DragFiles { from: EXTERNAL, paths: files, right }.drop_into(&d, false));
+                self.actions.extend(DragFiles { from: EXTERNAL, paths: files, right }.drop_into(&d, egui::Modifiers { shift: win::key_now(0x10), ctrl: win::key_now(0x11), ..Default::default() }));
             }
             None => self.status(crate::i18n::t("Перетягніть файли на панель із текою")),
         }
@@ -401,16 +424,24 @@ impl App {
         let hovered: Vec<PathBuf> = raw.hovered_files.iter().filter_map(|f| f.path.clone()).collect();
         let dropped: Vec<PathBuf> = raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
         if hovered.is_empty() && dropped.is_empty() {
+            // the keys of the drag must not stay pressed: their release went to the other program
+            if EXT_KEYS.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                raw.events.push(egui::Event::ModifiersChanged(keys_now()));
+            }
             return;
         }
         let Some(pos) = cursor_in_window(ctx) else { return };
+        // the keyboard belongs to the program the files come from: without this Shift (move) was not seen, and the files
+        // were always copied (until 0.55.1)
+        EXT_KEYS.store(true, std::sync::atomic::Ordering::Relaxed);
+        raw.events.push(egui::Event::ModifiersChanged(keys_now()));
         raw.events.push(egui::Event::PointerMoved(pos));
         let paths = if dropped.is_empty() { hovered } else { dropped.clone() };
         if !egui::DragAndDrop::has_payload_of_type::<DragFiles>(ctx) && !paths.is_empty() {
             egui::DragAndDrop::set_payload(ctx, DragFiles { from: EXTERNAL, paths, right: dragged_in_right(pos) });
         }
         if !dropped.is_empty() {
-            raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: ctx.input(|i| i.modifiers) });
+            raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: keys_now() });
             EXT_DROP.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         ctx.request_repaint();
@@ -421,6 +452,13 @@ impl App {
 /// `DragFiles::from` for files dragged from outside.
 pub(super) const EXTERNAL: usize = usize::MAX;
 static EXT_DROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The state of Ctrl, Shift and Alt was given to egui during a drag from outside.
+static EXT_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn keys_now() -> egui::Modifiers {
+    let (ctrl, shift, alt) = (win::key_now(0x11), win::key_now(0x10), win::key_now(0x12));
+    egui::Modifiers { alt, ctrl, shift, mac_cmd: false, command: ctrl }
+}
 
 /// `pos` when the files coming from outside are dragged with the right button.
 fn dragged_in_right(pos: egui::Pos2) -> Option<egui::Pos2> {
@@ -514,7 +552,9 @@ impl App {
     pub(super) fn drag_tooltip(&mut self, ctx: &egui::Context) {
         let Some(pl) = DragAndDrop::payload::<DragFiles>(ctx) else { return };
         let Some(pos) = ctx.pointer_hover_pos() else { return };
-        let mv = ctx.input(|i| pl.move_on_drop(i.modifiers));
+        // over a place that takes no files there is no mark
+        let dest = ctx.data_mut(|d| d.remove_temp::<PathBuf>(Id::unique("drag-dest")));
+        let mv = dest.map(|d| pl.moves(&d, ctx.input(|i| i.modifiers)));
         let n = pl.paths.len();
         // up to the first three items: (texture, size)
         let mut pics: Vec<(egui::TextureId, egui::Vec2)> = Vec::new();
@@ -537,29 +577,37 @@ impl App {
         // the pointer “holds” the file by its lower right corner
         let side = 44.0;
         let r = egui::Rect::from_min_max(pos - vec2(side + 6.0, side + 6.0), pos - vec2(6.0, 6.0));
-        painter.rect(r.expand(3.0), 6.0, pal.list_bg.gamma_multiply(0.85), egui::Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
+        // a drag from another program brings its own picture, with the number of files (`DragPicture` in winit): only the
+        // mark is left to add
+        let own = pl.from != EXTERNAL;
+        if own {
+            painter.rect(r.expand(3.0), 6.0, pal.list_bg.gamma_multiply(0.85), egui::Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
+        }
         for (i, (id, sz)) in pics.iter().enumerate().rev() {
             let off = vec2(-(i as f32) * 4.0, -(i as f32) * 4.0);
             let s = (side / sz.x.max(1.0)).min(side / sz.y.max(1.0)).min(if sz.x <= 32.0 { 1.0 } else { 9.0 });
             let rr = egui::Rect::from_center_size(r.center() + off, *sz * s);
             painter.image(*id, rr, crate::app::uv(), Color32::from_white_alpha(if i == 0 { 235 } else { 140 }));
         }
-        if n > 1 {
+        let (fill, ink) = crate::theme::main_colors();
+        if n > 1 && own {
             let c = r.left_top() + vec2(2.0, 2.0);
             let t = if n > 99 { "99+".to_string() } else { n.to_string() };
             let w = (t.len() as f32 * 6.5 + 8.0).max(18.0);
-            painter.rect_filled(egui::Rect::from_center_size(c, vec2(w, 18.0)), 9.0, crate::app::accent());
-            painter.text(c, egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(11.5), crate::theme::on_accent());
+            painter.rect_filled(egui::Rect::from_center_size(c, vec2(w, 18.0)), 9.0, fill);
+            painter.text(c, egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(11.5), ink);
         }
         // the action — next to the pointer
+        let Some(mv) = mv else { return };
         let c = r.right_bottom() - vec2(1.0, 1.0);
-        painter.circle(c, 8.0, pal.accent, egui::Stroke::new(1.5, pal.list_bg));
-        painter.text(c, egui::Align2::CENTER_CENTER, if mv { "→" } else { "+" }, egui::FontId::proportional(12.0), crate::theme::on_accent());
+        painter.circle(c, 8.0, fill, egui::Stroke::new(1.5, pal.list_bg));
+        painter.text(c, egui::Align2::CENTER_CENTER, if mv { "→" } else { "+" }, egui::FontId::proportional(12.0), ink);
     }
 
     /// Everything that belongs to one window: keys, menus, panes, dialogs, actions (0.28 — for the second window
     /// too).
     pub(super) fn window_body(&mut self, root: &mut egui::Ui, ctx: &egui::Context, main: bool) {
+        crate::ctxmenu::DUAL.store(self.dual, std::sync::atomic::Ordering::Relaxed);
         self.sync_linked();
         self.ensure_loaded();
         // the window in use — dialogs go there (while a dialog is open, it does not “jump” over)
@@ -575,7 +623,7 @@ impl App {
         self.menu_bar(root);
         self.actions.extend(menubar::take_menu_clicks());
         if let Some(k) = menubar::missed_item() {
-            self.status(crate::tr!("Пункту меню «{}» зараз немає", crate::i18n::t(&k)));
+            self.status(crate::tr!("Пункту меню «{}» зараз немає", crate::i18n::saved(&k)));
         }
         if let Some((g, order)) = menubar::take_menu_reorder() {
             self.nav.menu_order.insert(g, order);
@@ -616,6 +664,9 @@ impl App {
             self.viewer.end_frame();
         }
         self.typeahead_hint(ctx);
+        if self.ui_win == self.cur_win() {
+            self.message(ctx);
+        }
         // dialogs and tool windows — in the window that was used last
         let tools_here = self.ui_win == self.cur_win();
         if tools_here {
@@ -655,9 +706,9 @@ impl App {
         let out = w.ui(ctx, &mut self.text_focus);
         match out {
             Some(BackupOut::Close) => self.backup_win = None,
-            Some(BackupOut::Save { name, note, groups }) => {
+            Some(BackupOut::Save { name, note, groups, pass }) => {
                 self.save_config();
-                let r = crate::backups::save(&crate::settings::backup_dir(), &name, &groups, &note);
+                let r = crate::backups::save(&crate::settings::backup_dir(), &name, &groups, &note, pass.as_deref());
                 if let Some(w) = &mut self.backup_win {
                     w.msg = Some(match &r {
                         Ok(p) => (crate::tr!("Резервну копію збережено: {}", p.display()), true),
@@ -666,9 +717,9 @@ impl App {
                     w.refresh();
                 }
             }
-            Some(BackupOut::Restore { path, groups, replace }) => {
+            Some(BackupOut::Restore { path, groups, replace, pass }) => {
                 self.save_config();
-                let r = crate::backups::restore(&path, &groups, replace);
+                let r = crate::backups::restore(&path, &groups, replace, &pass);
                 self.after_restore(r, crate::i18n::t("Налаштування відновлено з копії"));
             }
             Some(BackupOut::Reset(keep)) => {
@@ -715,10 +766,21 @@ impl App {
     }
 
     pub(super) fn tool_windows(&mut self, ctx: &egui::Context) {
+        let over = self.dialog.is_some();
         self.dialogs(ctx);
+        if over {
+            // Escape has been for the dialog, not for the window under it
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        }
         self.ask_ui(ctx);
+        // like all other windows, unless they work, or the panes have the keys
+        let esc = !over && self.tool_window_has_keys(ctx) && esc_closes(ctx);
         if let Some(w) = self.sync.as_mut().filter(|w| !w.docked) {
-            if let Some(o) = w.ui(ctx) {
+            let mut o = w.ui(ctx);
+            if o.is_none() && esc && !w.works() {
+                o = Some(SyncOut::Close);
+            }
+            if let Some(o) = o {
                 self.sync_out(o);
             }
         }
@@ -728,9 +790,14 @@ impl App {
                 self.copy_win.reopen();
             }
             self.copy_win.notice_conflict(&pr);
-            if self.copy_win.shown(&pr, self.nav.copy_progress == 0) {
-                let q = self.jobs.queued_titles();
-                self.copy_win.ui(ctx, &pr, &q);
+            match self.copy_win.place(&pr, self.nav.copy_progress == 0) {
+                crate::copywin::Place::Window => {
+                    let q = self.jobs.queued_titles();
+                    self.copy_win.ui(ctx, &pr, &q);
+                }
+                // whether it takes long is seen only from frame to frame
+                crate::copywin::Place::Nowhere if !pr.waiting() => ctx.request_repaint_after(Duration::from_millis(50)),
+                _ => {}
             }
         }
         self.replace_dialog(ctx);
@@ -739,7 +806,11 @@ impl App {
         if let Some(s) = crate::copier::take_summary() {
             self.copy_win.summary = Some(s);
         }
-        if let Some((mv, groups)) = self.copy_win.summary_ui(ctx) {
+        if let Some((mv, groups, twice)) = self.copy_win.summary_ui(ctx) {
+            if !twice.is_empty() {
+                let what = what_of(&twice.iter().map(|t| t.0.clone()).collect::<Vec<_>>());
+                self.jobs.submit(crate::tr!("Переміщення: {what}{to}", what, ""), move || crate::copier::finish_move(twice));
+            }
             for (d, ps) in groups {
                 self.run_op(if mv { FileOp::Move } else { FileOp::Copy }, ps, Some(d));
             }
@@ -763,7 +834,11 @@ impl App {
             }
         }
         if let Some(w) = &mut self.settings {
-            match w.ui(ctx) {
+            let mut o = w.ui(ctx);
+            if o.is_none() && !over && esc_closes(ctx) && !w.takes_escape() {
+                o = Some(crate::settings::SettingsOut::Close);
+            }
+            match o {
                 Some(crate::settings::SettingsOut::Close) => self.settings = None,
                 Some(crate::settings::SettingsOut::Changed(s)) => {
                     if s.theme != self.theme {
@@ -837,12 +912,14 @@ impl App {
                     }
                     for v in &mut self.imgviews {
                         v.set_prefs(s.nav.viewer_bg, s.nav.viewer_top, s.nav.viewer_info);
+                        v.set_fixed(s.nav.viewer_fixed);
                     }
                     let mut nav = s.nav;
                     nav.backup_dir = self.nav.backup_dir.clone();
                     let bg = nav.clone();
                     let prev_auto = self.nav.autostart;
                     crate::preview::set_dark(nav.doc_dark);
+                    crate::docview::set_by_others(&nav.doc_handler);
                     self.nav = nav;
                     if let Err(e) = self.apply_background(ctx, bg.background, bg.autostart, bg.desktop_dbl, Some(prev_auto)) {
                         self.status(e);
@@ -908,17 +985,21 @@ impl App {
             }
         }
         if let Some(w) = &mut self.dupes {
-            match w.ui(ctx) {
+            w.confirm = self.nav.confirm_recycle;
+            let mut o = w.ui(ctx);
+            if o.is_none() && esc && !w.works() {
+                o = Some(DupOut::Close);
+            }
+            match o {
                 Some(DupOut::Close) => self.dupes = None,
                 Some(DupOut::Reveal(p)) => {
                     self.dupes = None;
                     self.actions.push(Action::Reveal(self.active, p));
                 }
-                Some(DupOut::Deleted(r)) => {
-                    match r {
-                        Ok(s) => self.status(s),
-                        Err(e) => self.status(e),
-                    }
+                Some(DupOut::Deleted(text, undo)) => {
+                    // in the log too: Ctrl+Z used to take back the action before it
+                    self.jobs.record(crate::tr!("Дублікати: {}", text.lines().next().unwrap_or_default()), undo);
+                    self.status(text);
                     self.reload_all();
                 }
                 None => {}

@@ -197,11 +197,34 @@ pub fn restore(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
             std::fs::create_dir_all(parent).map_err(|e| crate::tr!("«{}»: {}", parent.display(), crate::model::io_err(&e)))?;
         }
         let to = free_name(&it.orig);
-        std::fs::rename(&it.r, &to).map_err(|e| crate::tr!("«{}»: {}", to.display(), crate::model::io_err(&e)))?;
+        crate::win::rename_new(&it.r, &to).map_err(|e| crate::tr!("«{}»: {}", to.display(), crate::model::io_err(&e)))?;
         let _ = std::fs::remove_file(&it.i);
         done.push(to);
     }
     Ok(done)
+}
+
+/// What has got into the bins since then, the newest first.
+pub fn deleted_since(t: SystemTime) -> Vec<Item> {
+    let mut v: Vec<Item> = bins().iter().flat_map(|b| list_bin(b)).filter(|i| i.deleted.is_some_and(|d| d >= t)).collect();
+    v.sort_by_key(|i| std::cmp::Reverse(i.deleted));
+    v
+}
+
+/// Bring back what was deleted from these places since then. An item that is no longer in the bin is an error at the end,
+/// after all the others have come back.
+pub fn restore_deleted(orig: &[PathBuf], since: SystemTime) -> Result<(), String> {
+    let v = deleted_since(since);
+    let mut gone = None;
+    for o in orig {
+        match v.iter().rev().find(|i| i.orig == *o) {
+            Some(i) => {
+                restore(std::slice::from_ref(&i.r))?;
+            }
+            None => gone = gone.or(Some(o)),
+        }
+    }
+    gone.map_or(Ok(()), |o| Err(crate::tr!("«{}» уже немає в Кошику", o.display())))
 }
 
 /// Delete permanently (the content and the entry).

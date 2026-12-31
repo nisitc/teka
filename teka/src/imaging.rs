@@ -23,6 +23,11 @@ pub fn is_image(p: &Path) -> bool {
     p.extension().is_some_and(|e| IMAGE_EXT.iter().any(|x| e.eq_ignore_ascii_case(x))) || crate::decoders::ext_for(p).is_some()
 }
 
+/// A picture to be opened by the viewer: not a film, even when an external decoder gives its frame.
+pub fn is_photo(p: &Path) -> bool {
+    is_image(p) && !crate::decoders::is_video(p)
+}
+
 /// A decoded image: RGBA (not premultiplied), dimensions after the EXIF rotation.
 pub struct Image {
     pub width: u32,
@@ -42,9 +47,9 @@ fn factory() -> windows::core::Result<IWICImagingFactory> {
 
 fn err(e: windows::core::Error) -> String {
     match e.code().0 as u32 {
-        0x88982F50 => crate::i18n::t("Формат зображення не підтримується (немає кодека Windows)").into(),
-        0x88982F60 | 0x88982F61 | 0x88982F62 => crate::i18n::t("Зображення пошкоджене").into(),
-        _ => crate::tr!("Не вдалося відкрити зображення: {}", e.message()),
+        // these say it all
+        0x88982F50 | 0x88982F07 | 0x88982F60..=0x88982F63 | 0x88982F70 | 0x88982F72 => crate::errtext::com(&e),
+        _ => crate::tr!("Не вдалося відкрити зображення: {}", crate::errtext::com(&e)),
     }
 }
 
@@ -301,7 +306,7 @@ fn is_svg(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"))
 }
 
-fn is_gif(p: &Path) -> bool {
+pub fn is_gif(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
 }
 
@@ -341,8 +346,11 @@ pub fn decode_svg(data: &[u8], max: u32) -> Result<Image, String> {
             Arc::new(db)
         })
         .clone();
-    let opt = usvg::Options { fontdb: fonts, ..Default::default() };
-    let tree = usvg::Tree::from_data(data, &opt).map_err(|e| format!("SVG: {e}"))?;
+    let mut opt = usvg::Options { fontdb: fonts, ..Default::default() };
+    // a drawing may name other files; one on `\\\\server` would sign in there with the account of the user. Only pictures inside
+    // the drawing itself are shown
+    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = usvg::Tree::from_data(data, &opt).map_err(|_| format!("SVG: {}", crate::i18n::t("Зображення пошкоджене")))?;
     let sz = tree.size();
     let (sw, sh) = (sz.width().max(1.0), sz.height().max(1.0));
     let target = (max as f32).min(sw.max(sh).max(512.0));
@@ -376,9 +384,22 @@ fn meta_u32(r: &IWICMetadataQueryReader, name: &str) -> Option<u32> {
     }
 }
 
-/// An animated GIF: composes the frames on a canvas (offsets, transparency, disposal methods). None — a single frame
-/// or not a GIF. Limits: 600 frames and ~400 MB.
+/// An animated GIF with all its frames. None — a single frame or not a GIF. Limits: 600 frames and ~400 MB.
 fn decode_gif_anim(data: &[u8]) -> Option<Image> {
+    let mut out: Vec<(Vec<u8>, u32)> = Vec::new();
+    let mut size = (0, 0);
+    let n = gif_frames(data, false, |px, s, delay| {
+        size = s;
+        out.push((px.to_vec(), delay));
+        out.len() < 600 && (out.len() + 1) * px.len() <= 400 << 20
+    })?;
+    let first = out.first()?.0.clone();
+    Some(Image { width: size.0, height: size.1, rgba: first, orig: size, frames: n, anim: out })
+}
+
+/// Composes the frames of a GIF on a canvas (offsets, transparency, disposal methods) and gives them one by one: RGBA, the
+/// size, the delay in ms. It goes on while `give` says so, with `again` from the beginning each time. None — a still picture.
+pub fn gif_frames(data: &[u8], again: bool, mut give: impl FnMut(&[u8], (u32, u32), u32) -> bool) -> Option<u32> {
     let f = factory().ok()?;
     unsafe {
         let s = f.CreateStream().ok()?;
@@ -396,11 +417,11 @@ fn decode_gif_anim(data: &[u8]) -> Option<Image> {
         }
         let frame_bytes = (cw * ch * 4) as usize;
         let mut canvas = vec![0u8; frame_bytes];
-        let mut out: Vec<(Vec<u8>, u32)> = Vec::new();
-        for i in 0..n.min(600) {
-            if (out.len() + 1) * frame_bytes > 400 << 20 {
-                break;
+        for i in (0..n).cycle().take(if again { usize::MAX } else { n as usize }) {
+            if i == 0 {
+                canvas.fill(0);
             }
+            // (a damaged file: what has been shown stays)
             let Ok(fr) = dec.GetFrame(i) else { break };
             let fm = fr.GetMetadataQueryReader().ok();
             let get = |k: &str| fm.as_ref().and_then(|m| meta_u32(m, k)).unwrap_or(0);
@@ -412,18 +433,21 @@ fn decode_gif_anim(data: &[u8]) -> Option<Image> {
             let disposal = get("/grctlext/Disposal");
             let (mut fw, mut fh) = (0u32, 0u32);
             fr.GetSize(&mut fw, &mut fh).ok()?;
+            if fw as u64 * fh as u64 > 16_000_000 {
+                break;
+            }
             let conv = f.CreateFormatConverter().ok()?;
             conv.Initialize(&fr, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
             let mut px = vec![0u8; (fw * fh * 4) as usize];
             conv.CopyPixels(std::ptr::null(), fw * 4, &mut px).ok()?;
             let before = (disposal == 3).then(|| canvas.clone());
             for y in 0..fh {
-                let cy = top + y;
+                let cy = top.saturating_add(y);
                 if cy >= ch {
                     break;
                 }
                 for x in 0..fw {
-                    let cx = left + x;
+                    let cx = left.saturating_add(x);
                     if cx >= cw {
                         break;
                     }
@@ -434,11 +458,13 @@ fn decode_gif_anim(data: &[u8]) -> Option<Image> {
                     }
                 }
             }
-            out.push((canvas.clone(), delay));
+            if !give(&canvas, (cw, ch), delay) {
+                break;
+            }
             match disposal {
                 2 => {
-                    for y in top..(top + fh).min(ch) {
-                        for x in left..(left + fw).min(cw) {
+                    for y in top..top.saturating_add(fh).min(ch) {
+                        for x in left..left.saturating_add(fw).min(cw) {
                             let di = ((y * cw + x) * 4) as usize;
                             canvas[di..di + 4].fill(0);
                         }
@@ -448,8 +474,7 @@ fn decode_gif_anim(data: &[u8]) -> Option<Image> {
                 _ => {}
             }
         }
-        let first = out.first()?.0.clone();
-        Some(Image { width: cw, height: ch, rgba: first, orig: (cw, ch), frames: n, anim: out })
+        Some(n)
     }
 }
 

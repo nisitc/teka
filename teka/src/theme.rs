@@ -77,52 +77,54 @@ pub struct Theme {
     pub custom: CustomTheme,
     /// Saved custom themes (0.49): switched with one click in the settings.
     pub saved: Vec<CustomTheme>,
+    /// The menus of Windows take the colours of the theme (0.56).
+    pub win_menus: bool,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        Theme { kind: ThemeKind::Dark, accent: [58, 150, 221], custom: CustomTheme::default(), saved: Vec::new() }
+        Theme { kind: ThemeKind::Dark, accent: [58, 150, 221], custom: CustomTheme::default(), saved: Vec::new(), win_menus: true }
     }
 }
 
 /// Ready accent colours.
-pub const ACCENTS: [(&str, [u8; 3]); 7] = [
-    ("Синій", [58, 150, 221]),
-    ("Бірюзовий", [32, 178, 170]),
-    ("Зелений", [76, 175, 80]),
-    ("Помаранчевий", [240, 140, 40]),
-    ("Червоний", [220, 70, 70]),
-    ("Фіолетовий", [150, 100, 220]),
-    ("Рожевий", [225, 90, 160]),
+pub const ACCENTS: [(crate::i18n::TextKey, [u8; 3]); 7] = [
+    (k!("Синій"), [58, 150, 221]),
+    (k!("Бірюзовий"), [32, 178, 170]),
+    (k!("Зелений"), [76, 175, 80]),
+    (k!("Помаранчевий"), [240, 140, 40]),
+    (k!("Червоний"), [220, 70, 70]),
+    (k!("Фіолетовий"), [150, 100, 220]),
+    (k!("Рожевий"), [225, 90, 160]),
 ];
 
 /// Colours that can be changed in a custom theme: (key in the theme file, name in the settings). The keys are the
 /// names in theme files: only append, do not rename.
-pub const KEYS: [(&str, &str); 24] = [
-    ("list_bg", "Тло списку файлів"),
-    ("faint", "Смуги рядків і групи"),
-    ("side", "Тло дерева тек"),
-    ("panel", "Тло вікна"),
-    ("toolbar", "Панель інструментів"),
-    ("tabs", "Смуга вкладок"),
-    ("head", "Рядок шляху"),
-    ("head_active", "Рядок шляху активної панелі"),
-    ("window", "Тло діалогів і меню"),
-    ("field", "Тло полів введення"),
-    ("button", "Кнопки"),
-    ("control", "Прапорці, перемикачі, повзунки"),
-    ("selection", "Виділення"),
-    ("hover", "Підсвітка під курсором"),
-    ("line", "Лінії й межі"),
-    ("text", "Текст"),
-    ("dim", "Другорядний текст"),
-    ("hidden", "Приховані файли"),
-    ("bar_bg", "Смуга заповнення диска"),
-    ("error", "Помилки"),
-    ("status", "Попередження"),
-    ("title", "Заголовок вікна"),
-    ("path_active", "Поле шляху активної панелі"),
-    ("bar_fill", "Заповнення диска"),
+pub const KEYS: [(&str, crate::i18n::TextKey); 24] = [
+    ("list_bg", k!("Тло списку файлів")),
+    ("faint", k!("Смуги рядків і групи")),
+    ("side", k!("Тло дерева тек")),
+    ("panel", k!("Тло вікна")),
+    ("toolbar", k!("Панель інструментів")),
+    ("tabs", k!("Смуга вкладок")),
+    ("head", k!("Рядок шляху")),
+    ("head_active", k!("Рядок шляху активної панелі")),
+    ("window", k!("Тло діалогів і меню")),
+    ("field", k!("Тло полів введення")),
+    ("button", k!("Кнопки")),
+    ("control", k!("Прапорці, перемикачі, повзунки")),
+    ("selection", k!("Виділення")),
+    ("hover", k!("Підсвітка під курсором")),
+    ("line", k!("Лінії й межі")),
+    ("text", k!("Текст")),
+    ("dim", k!("Другорядний текст")),
+    ("hidden", k!("Приховані файли")),
+    ("bar_bg", k!("Смуга заповнення диска")),
+    ("error", k!("Помилки")),
+    ("status", k!("Попередження")),
+    ("title", k!("Заголовок вікна")),
+    ("path_active", k!("Поле шляху активної панелі")),
+    ("bar_fill", k!("Заповнення диска")),
 ];
 
 #[derive(Clone, Copy)]
@@ -222,31 +224,31 @@ fn base(kind: ThemeKind, a: [u8; 3]) -> Pal {
     let dark_sel = Color32::from_rgb(a[0] / 3 + 20, a[1] / 3 + 30, a[2] / 3 + 45);
     match kind {
         ThemeKind::Oled => Pal {
-            // a black background; borders and hover are slightly lighter, so that the parts of the window do not
-            // merge
+            // every surface is truly black (until 0.56.2 windows and panels were dark grey, and on an OLED screen that is
+            // seen); thin lines part them, and what is typed into or pressed is lighter
             accent,
             list_bg: Color32::BLACK,
-            head: Color32::from_gray(12),
-            head_active: mix(accent, 10, 0.22),
-            toolbar: Color32::from_gray(10),
+            head: Color32::BLACK,
+            head_active: mix(accent, 0, 0.22),
+            toolbar: Color32::BLACK,
             side: Color32::BLACK,
-            tabs: Color32::from_gray(6),
+            tabs: Color32::BLACK,
             text: Color32::from_gray(225),
             dim: Color32::from_gray(150),
             hidden: Color32::from_gray(100),
             hover: Color32::from_gray(26),
-            line: Color32::from_gray(40),
+            line: Color32::from_gray(48),
             bar_bg: Color32::from_gray(45),
             bar_border: Color32::from_gray(80),
             error: Color32::from_rgb(240, 110, 110),
             status: Color32::from_rgb(240, 200, 120),
-            panel: Color32::from_gray(8),
-            window: Color32::from_gray(14),
-            field: Color32::BLACK,
+            panel: Color32::BLACK,
+            window: Color32::BLACK,
+            field: Color32::from_gray(24),
             faint: Color32::from_gray(8),
             // lighter than the background, so that checkboxes and circles are visible on black
             control: Color32::from_gray(60),
-            button: Color32::from_gray(20),
+            button: Color32::from_gray(30),
             selection: dark_sel,
             title: Color32::BLACK,
             path_active: Color32::from_rgb((a[0] as f32 * 0.62) as u8, (a[1] as f32 * 0.62) as u8, (a[2] as f32 * 0.62) as u8),
@@ -311,10 +313,24 @@ fn base(kind: ThemeKind, a: [u8; 3]) -> Pal {
     }
 }
 
-/// Colour of text and marks on the accent background: white, and on a light accent (yellow, light green in a custom
-/// theme) — black, so that the text stays readable.
-pub fn on_accent() -> Color32 {
-    on_color(pal().accent)
+/// Fill and text of a main button and of every mark on the accent (check marks, badges, the number of files that are dragged). Black on a middle blue passes the contrast rule but looks like a negative, so the
+/// accent is darkened until white is readable on it (4.5); only a really light accent (orange, yellow) keeps black.
+pub fn main_colors() -> (Color32, Color32) {
+    main_of(pal().accent)
+}
+
+fn main_of(a: Color32) -> (Color32, Color32) {
+    if contrast(Color32::WHITE, a) < 2.55 {
+        return (a, on_color(a));
+    }
+    let mut c = a;
+    for k in 1..20 {
+        if contrast(Color32::WHITE, c) >= 4.5 {
+            break;
+        }
+        c = lerp(a, Color32::BLACK, k as f32 * 0.03);
+    }
+    (c, Color32::WHITE)
 }
 
 /// Black or white, whichever contrasts more with `a` (WCAG; the old brightness rule put white
@@ -508,6 +524,16 @@ fn contrast(a: Color32, b: Color32) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/// A colour chosen for a label, as the colour of a text: moved towards the colour of the text until it can be read on the
+/// list (contrast 3). Yellow names of files could hardly be seen in the light theme (1.4) until 0.55.1.
+pub fn readable(c: Color32) -> Color32 {
+    readable_on(c, pal().list_bg, pal().text)
+}
+
+fn readable_on(c: Color32, paper: Color32, ink: Color32) -> Color32 {
+    (0..=20).map(|k| lerp(c, ink, k as f32 / 20.0)).find(|x| contrast(*x, paper) >= 3.0).unwrap_or(ink)
+}
+
 fn lerp(a: Color32, b: Color32, k: f32) -> Color32 {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
@@ -600,10 +626,21 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
         w.active.weak_bg_fill = lerp(p.button, p.text, 0.16);
         w.open.bg_fill = lerp(p.control, p.panel, 0.4);
         w.open.weak_bg_fill = p.button;
+        if t.kind == ThemeKind::Oled {
+            // a dark grey on black is told from it only on a good screen: fields and boxes have an edge with a contrast of
+            // 3 : 1 (WCAG 1.4.11), and buttons the same one, so that all of them look alike
+            w.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_gray(90));
+            // egui paints the titles of windows with this shade; an open list is told by its edge instead
+            w.open.weak_bg_fill = p.window;
+            w.open.bg_stroke = Stroke::new(1.0_f32, lerp(p.line, p.text, 0.25));
+        }
         for s in [&mut w.hovered, &mut w.active, &mut w.open] {
             s.fg_stroke.color = p.text;
         }
     }
+    // Windows menus: the same colours as the menus of Teka
+    crate::win::set_menu_colors(crate::win::MenuColors { dark, back: p.window, hover: v.widgets.hovered.weak_bg_fill, text: p.text, border: v.window_stroke.color });
+    crate::win::set_menu_skin(t.win_menus);
     // the same colours for both egui modes (otherwise a change of the Windows theme would switch to an unstyled set)
     ctx.all_styles_mut(|s| {
         s.visuals = v.clone();
@@ -793,7 +830,7 @@ mod tests {
         assert_eq!(c.name, "Ніч");
         assert_eq!(c.colors.get("list_bg"), Some(&[1, 2, 3]));
         // the file has all the colours, and they give the same palette
-        let t2 = Theme { kind: ThemeKind::Custom, accent: [10, 20, 30], custom: c, saved: Vec::new() };
+        let t2 = Theme { kind: ThemeKind::Custom, accent: [10, 20, 30], custom: c, saved: Vec::new(), win_menus: true };
         let (p1, p2) = (palette_of(&t), palette_of(&t2));
         for (k, _) in KEYS {
             assert_eq!(p1.get(k), p2.get(k), "{k}");
@@ -805,5 +842,28 @@ mod tests {
         assert!(p3.panel.g() > p3.panel.r() && p3.panel.g() > p3.panel.b() && luma(p3.panel) > luma(p3.list_bg));
         assert_eq!(p3.text, base(ThemeKind::Dark, [10, 20, 30]).text);
         assert!(from_file("{\"colors\": {\"text\": \"#zz0000\", \"unknown\": \"#000000\"}}").unwrap().0.colors.is_empty());
+    }
+
+    #[test]
+    fn labels_are_readable() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::Oled] {
+            let p = base(kind, [58, 150, 221]);
+            for (name, c) in crate::tools::LABELS {
+                assert!(contrast(readable_on(c, p.list_bg, p.text), p.list_bg) >= 3.0, "{}", name.id());
+            }
+        }
+        // a colour that can be read stays as it is
+        let red = Color32::from_rgb(200, 40, 40);
+        assert_eq!(readable_on(red, Color32::WHITE, Color32::BLACK), red);
+    }
+
+    #[test]
+    fn main_buttons_are_readable() {
+        for (name, [r, g, b]) in ACCENTS {
+            let (fill, text) = main_of(Color32::from_rgb(r, g, b));
+            assert!(contrast(fill, text) >= 4.5, "{}: {}", name.id(), contrast(fill, text));
+        }
+        assert_eq!(main_of(Color32::from_rgb(58, 150, 221)).1, Color32::WHITE);
+        assert_eq!(main_of(Color32::from_rgb(250, 220, 60)).1, Color32::BLACK);
     }
 }

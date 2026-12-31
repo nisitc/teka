@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 
+use crate::jobs::Undo;
 use crate::model::{fmt_size, fmt_time, plural, ATTR_DIRECTORY, ATTR_HIDDEN, ATTR_SYSTEM};
 
 /// A time difference that counts as equal (FAT stores time with a precision of 2 s).
@@ -60,9 +61,26 @@ pub struct Item {
     pub left: Option<Meta>,
     pub right: Option<Meta>,
     pub action: SyncAction,
+    /// A folder that would be deleted as a whole holds files the comparison does not show: left alone in every mode, only the
+    /// user can choose that by hand.
+    pub keep: bool,
 }
 
 impl Item {
+    fn by_mode(&self, mode: Mode) -> SyncAction {
+        if self.keep { SyncAction::Skip } else { default_action(self.kind, mode) }
+    }
+
+    /// Files that are not shown would be deleted with it.
+    fn hides(&self) -> bool {
+        self.keep && (self.swaps() || matches!(self.action, SyncAction::DeleteRight | SyncAction::DeleteLeft))
+    }
+
+    /// A folder gives way to a file of the same name, or the other way round: the old one is deleted, not only written over.
+    fn swaps(&self) -> bool {
+        matches!(self.action, SyncAction::ToRight | SyncAction::ToLeft) && matches!((&self.left, &self.right), (Some(l), Some(r)) if l.is_dir != r.is_dir)
+    }
+
     fn valid_actions(&self) -> Vec<SyncAction> {
         let mut v = vec![SyncAction::Skip];
         if self.left.is_some() {
@@ -221,19 +239,31 @@ fn same_content(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Whether a folder that is on one side only holds something the comparison leaves out (hidden, not passing the filter) or cannot
+/// read: then it must not go as a whole.
+fn holds_more(d: &Path, hidden: bool, flt: Option<&crate::filters::Compiled>, cancel: &AtomicBool) -> bool {
+    match list(d, hidden, flt) {
+        Err(_) => true,
+        Ok(l) => !l.left_out.is_empty() || l.items.values().any(|(n, m, a)| m.is_dir && a & 0x400 == 0 && !cancel.load(Ordering::Relaxed) && holds_more(&d.join(n), hidden, flt, cancel)),
+    }
+}
+
 /// Compare two folders.
 pub fn compare(left: &Path, right: &Path, o: Opts, mode: Mode, cancel: &AtomicBool, dirs: &AtomicU64, flt: Option<&crate::filters::Compiled>) -> Compared {
     const REPARSE: u32 = 0x400;
     let mut items = Vec::new();
     let mut same = 0usize;
     let mut unread = Vec::new();
-    let mut stack = vec![PathBuf::new()];
-    while let Some(rel) = stack.pop() {
+    // a folder, and which side it is on alone (`true` — the left one); one that vanishes meanwhile is not that
+    let mut stack: Vec<(PathBuf, Option<bool>)> = vec![(PathBuf::new(), None)];
+    while let Some((rel, alone)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         dirs.fetch_add(1, Ordering::Relaxed);
-        let (Ok(ll), Ok(rl)) = (list(&left.join(&rel), o.hidden, flt), list(&right.join(&rel), o.hidden, flt)) else {
+        // a folder of one side only that is gone through (`holds_more`): the other side has nothing there
+        let side = |root: &Path, is_left: bool| if alone.is_some_and(|a| a != is_left) && crate::win::gone(&root.join(&rel)) { Ok(Listing { items: HashMap::new(), left_out: Default::default() }) } else { list(&root.join(&rel), o.hidden, flt) };
+        let (Ok(ll), Ok(rl)) = (side(left, true), side(right, false)) else {
             unread.push(rel);
             continue;
         };
@@ -253,7 +283,7 @@ pub fn compare(left: &Path, right: &Path, o: Opts, mode: Mode, cancel: &AtomicBo
                 (Some(a), Some(b)) => {
                     if a.1.is_dir && b.1.is_dir {
                         if o.recursive && a.2 & REPARSE == 0 && b.2 & REPARSE == 0 {
-                            subdirs.push(path);
+                            subdirs.push((path, None));
                         }
                         continue;
                     }
@@ -277,12 +307,28 @@ pub fn compare(left: &Path, right: &Path, o: Opts, mode: Mode, cancel: &AtomicBo
                 }
                 (None, None) => continue,
             };
+            // “Mirror” deleted such a folder as a whole, with the files that the filter had to spare (until 0.56.5)
+            let one = lm.or(rm).filter(|x| lm.is_none() != rm.is_none() && x.1.is_dir && x.2 & REPARSE == 0);
+            let mut keep = false;
+            if one.is_some() && (!o.hidden || flt.is_some()) && holds_more(&if lm.is_some() { left } else { right }.join(&path), o.hidden, flt, cancel) {
+                if o.recursive {
+                    subdirs.push((path, Some(lm.is_some())));
+                    continue;
+                }
+                keep = true;
+            }
+            // a file on one side, a folder on the other: it would be deleted as a whole too
+            let folder = [(lm, left), (rm, right)].into_iter().find(|(x, _)| kind == DiffKind::Conflict && x.is_some_and(|x| x.1.is_dir && x.2 & REPARSE == 0));
+            if folder.is_some_and(|(_, root)| lm.map(|x| x.1.is_dir) != rm.map(|x| x.1.is_dir) && (!o.hidden || flt.is_some()) && holds_more(&root.join(&path), o.hidden, flt, cancel)) {
+                keep = true;
+            }
             items.push(Item {
                 rel: path,
                 kind,
                 left: lm.map(|x| x.1.clone()),
                 right: rm.map(|x| x.1.clone()),
-                action: default_action(kind, mode),
+                action: if keep { SyncAction::Skip } else { default_action(kind, mode) },
+                keep,
             });
         }
         // in reverse order, so that the walk goes alphabetically
@@ -292,7 +338,13 @@ pub fn compare(left: &Path, right: &Path, o: Opts, mode: Mode, cancel: &AtomicBo
 }
 
 /// The plan: copying both ways and deleting.
+#[derive(Clone)]
 pub struct Plan {
+    /// What stood in the place of every target when the folders were compared, and when that was.
+    before: Vec<(PathBuf, Option<Meta>)>,
+    at: Option<SystemTime>,
+    pub left: PathBuf,
+    pub right: PathBuf,
     pub to_right: Vec<(PathBuf, PathBuf)>,
     pub to_left: Vec<(PathBuf, PathBuf)>,
     pub delete: Vec<PathBuf>,
@@ -301,9 +353,14 @@ pub struct Plan {
 }
 
 pub fn plan(left: &Path, right: &Path, items: &[Item]) -> Plan {
-    let mut p = Plan { to_right: Vec::new(), to_left: Vec::new(), delete: Vec::new(), delete_first: false };
+    let mut p = Plan { before: Vec::new(), at: None, left: left.to_path_buf(), right: right.to_path_buf(), to_right: Vec::new(), to_left: Vec::new(), delete: Vec::new(), delete_first: false };
     for it in items {
         let (l, r) = (left.join(&it.rel), right.join(&it.rel));
+        match it.action {
+            SyncAction::ToRight | SyncAction::DeleteRight => p.before.push((r.clone(), it.right.clone())),
+            SyncAction::ToLeft | SyncAction::DeleteLeft => p.before.push((l.clone(), it.left.clone())),
+            SyncAction::Skip => {}
+        }
         match it.action {
             SyncAction::ToRight => p.to_right.push((l, r)),
             SyncAction::ToLeft => p.to_left.push((r, l)),
@@ -315,26 +372,109 @@ pub fn plan(left: &Path, right: &Path, items: &[Item]) -> Plan {
     p
 }
 
-pub fn execute(p: &Plan) -> Result<(), String> {
-    // if there is a file on one side and a folder with the same name on the other — first remove the old target
-    let conflicts: Vec<PathBuf> =
-        p.to_right.iter().chain(&p.to_left).filter(|(s, d)| d.exists() && s.is_dir() != d.is_dir()).map(|(_, d)| d.clone()).collect();
-    crate::win::file_op(crate::win::FileOp::Recycle, &conflicts, None).ok();
-    if p.delete_first && !p.delete.is_empty() {
-        crate::win::file_op(crate::win::FileOp::Recycle, &p.delete, None)?;
+/// Whether something else stands there than when the folders were compared. A folder: anything in it made or changed since.
+fn changed(p: &Path, was: &Option<Meta>, at: Option<SystemTime>) -> bool {
+    fn fresh(d: &Path, at: SystemTime, left: &mut usize) -> bool {
+        std::fs::read_dir(d).into_iter().flatten().flatten().any(|e| {
+            *left = left.saturating_sub(1);
+            let Ok(m) = e.metadata() else { return false };
+            *left > 0 && (m.modified().is_ok_and(|t| t > at) || m.created().is_ok_and(|t| t > at) || m.is_dir() && fresh(&e.path(), at, left))
+        })
     }
-    crate::win::copy_pairs(&p.to_right)?;
-    crate::win::copy_pairs(&p.to_left)?;
-    if !p.delete_first && !p.delete.is_empty() {
-        crate::win::file_op(crate::win::FileOp::Recycle, &p.delete, None)?;
+    match (std::fs::metadata(p).ok(), was) {
+        (None, _) => false, // nothing to lose
+        (Some(_), None) => true,
+        (Some(m), Some(w)) if m.is_dir() || w.is_dir => m.is_dir() != w.is_dir || at.is_some_and(|at| fresh(p, at, &mut 50_000)),
+        (Some(m), Some(w)) => m.len() != w.size || m.modified().ok() != w.mtime,
     }
-    Ok(())
+}
+
+/// `carry_out` without the targets that have changed since the comparison: they were replaced or deleted with the new contents
+/// (until 0.56.4). They are named, and compared anew afterwards.
+pub fn execute(p: &Plan) -> (Result<(), String>, Option<Undo>) {
+    let late: Vec<PathBuf> = p.before.iter().filter(|(d, was)| changed(d, was, p.at)).map(|b| b.0.clone()).collect();
+    if late.is_empty() {
+        return carry_out(p);
+    }
+    let mut q = p.clone();
+    q.to_right.retain(|(_, d)| !late.contains(d));
+    q.to_left.retain(|(_, d)| !late.contains(d));
+    q.delete.retain(|d| !late.contains(d));
+    let (r, undo) = carry_out(&q);
+    let note = crate::tr!("Пропущено, бо змінилося після порівняння: {}", crate::app::what_of(&late));
+    (Err(r.err().map_or(note.clone(), |e| format!("{note}; {e}"))), undo)
+}
+
+/// Carries the plan out; the answer is how to take it back: the new files to the Recycle Bin, the deleted and the replaced
+/// ones out of it. Until 0.56.2 a replaced file was gone without a trace, and Ctrl+Z took back whatever came before.
+fn carry_out(p: &Plan) -> (Result<(), String>, Option<Undo>) {
+    // the time in the entries of the bin may be a little behind the clock
+    let since = SystemTime::now() - Duration::from_secs(2);
+    let recycle = |v: &[PathBuf]| if v.is_empty() { Ok(()) } else { crate::win::bin_or_away_quietly(v) };
+    let pairs = || p.to_right.iter().chain(&p.to_left);
+    // new here: these go away on “Undo”
+    let fresh: Vec<PathBuf> = pairs().filter(|(_, d)| !d.exists()).map(|(_, d)| d.clone()).collect();
+    // a file on one side and a folder with the same name on the other: the old target goes first
+    let conflicts: Vec<PathBuf> = pairs().filter(|(s, d)| d.exists() && s.is_dir() != d.is_dir()).map(|(_, d)| d.clone()).collect();
+    let _ = recycle(&conflicts);
+    // files that will be replaced: into the bin where there is one; from a drive without a bin nothing is deleted for that
+    let replaced: Vec<PathBuf> = pairs().filter(|(s, d)| s.is_file() && d.is_file()).map(|(_, d)| d.clone()).collect();
+    if !replaced.is_empty() {
+        let _ = crate::win::recycle_only(&replaced);
+    }
+    let had: Vec<PathBuf> = p.delete.iter().filter(|d| d.exists()).cloned().collect();
+    let work = || {
+        if p.delete_first {
+            recycle(&p.delete)?;
+        }
+        // by the engine of Teka: its questions about files in use, no half-written files, the old ones into the bin
+        // (until 0.56.4 by Windows, with a window of its own)
+        for (pairs, to) in [(&p.to_right, &p.right), (&p.to_left, &p.left)] {
+            crate::copier::run_pairs(pairs.clone(), to)?;
+        }
+        if !p.delete_first {
+            recycle(&p.delete)?;
+        }
+        Ok(())
+    };
+    let r = work();
+    // what was not copied after all keeps its old version
+    let lost: Vec<PathBuf> = replaced.iter().filter(|d| !d.exists()).cloned().collect();
+    if !lost.is_empty() {
+        let _ = crate::recycle::restore_deleted(&lost, since);
+    }
+    let binned = crate::recycle::deleted_since(since);
+    let back: Vec<PathBuf> = conflicts.iter().chain(&replaced).chain(&p.delete).filter(|d| binned.iter().any(|i| i.orig == **d)).cloned().collect();
+    // a replaced file is taken away only when its old version can come back
+    let mut away: Vec<PathBuf> = fresh.into_iter().filter(|d| d.exists()).collect();
+    away.extend(conflicts.iter().chain(&replaced).filter(|d| d.exists() && back.contains(d)).cloned());
+    let mut steps = Vec::new();
+    if !away.is_empty() {
+        let from = pairs().filter(|(_, d)| away.contains(d)).map(|(s, d)| crate::jobs::Source { made: d.clone(), src: s.clone(), same: true }).collect();
+        steps.push(Undo::Copies { made: away, from });
+    }
+    // where there is no bin the old ones are gone: said by “Undo”, which cannot bring them back
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let over = pairs().filter(|(s, d)| replaced.contains(d) && !back.contains(d) && time(s).is_some() && time(s) == time(d)).map(|(_, d)| d.clone());
+    let gone: Vec<PathBuf> = had.iter().filter(|d| !back.contains(d) && !d.exists()).cloned().chain(over).collect();
+    if !back.is_empty() {
+        steps.push(Undo::Restore(back, since));
+    }
+    if !gone.is_empty() {
+        steps.push(Undo::Lost(gone));
+    }
+    (r, (!steps.is_empty()).then_some(Undo::Steps(steps)))
 }
 
 // ---------------------------------------------------------------- window
 
 pub enum SyncOut {
     Close,
+    /// Carry it out (`SyncWin::job`).
+    Run,
+    /// The same, but these files will be deleted: ask first.
+    /// (what is deleted, what of all that disappears cannot be brought back, folders with files that are not shown)
+    Ask(Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>),
     /// The synchronization is done: the text for the status bar.
     Done(Result<String, String>),
     /// Save the current options as a job.
@@ -344,6 +484,8 @@ pub enum SyncOut {
 }
 
 pub struct SyncWin {
+    /// When the comparison began.
+    compared_at: Option<SystemTime>,
     pub left: PathBuf,
     pub right: PathBuf,
     mode: Mode,
@@ -405,6 +547,7 @@ impl SyncWin {
             left,
             right,
             mode: Mode::Update,
+            compared_at: None,
             opts: Opts { recursive: true, content: false, hidden, ignore_dst: false, ignore_secs: false, delete_first: false },
             items: Vec::new(),
             same: 0,
@@ -429,6 +572,7 @@ impl SyncWin {
     }
 
     fn start_compare(&mut self, ctx: &egui::Context) {
+        self.compared_at = Some(SystemTime::now());
         if let Some(j) = &self.job {
             j.cancel.store(true, Ordering::Relaxed);
         }
@@ -462,6 +606,10 @@ impl SyncWin {
                 if let Some(c) = j.result.lock().unwrap().take() {
                     if !j.cancel.load(Ordering::Relaxed) {
                         (self.items, self.same, self.unread) = (c.items, c.same, c.unread);
+                        // the mode may have been changed while the folders were compared: “Update” carried out “Mirror”
+                        for it in &mut self.items {
+                            it.action = it.by_mode(self.mode);
+                        }
                         self.compared = true;
                     }
                 }
@@ -479,6 +627,7 @@ impl SyncWin {
     fn summary(&self) -> (usize, u64, usize, u64, usize) {
         let (mut nr, mut sr, mut nl, mut sl, mut nd) = (0, 0, 0, 0, 0);
         for it in &self.items {
+            nd += it.swaps() as usize;
             match it.action {
                 SyncAction::ToRight => {
                     nr += 1;
@@ -513,11 +662,11 @@ impl SyncWin {
             .default_size(egui::vec2(980.0, 560.0).min(ctx.content_rect().size() - egui::vec2(40.0, 70.0)))
             // egui’s own choice is the corner, over the menu
             .default_pos(ctx.content_rect().center() - egui::vec2(980.0, 560.0).min(ctx.content_rect().size() - egui::vec2(40.0, 70.0)) / 2.0)
-            .min_size([820.0, 320.0])
-            .show(ctx, |ui| {
+            .min_size([820.0_f32.min(ctx.content_rect().width() - 16.0), 320.0])
+            .show(ctx, |ui| { crate::app::wide(ui, 780.0, |ui| {
                 crate::app::dialog_style(ui);
                 self.body(ui, ctx, busy, &mut out);
-            });
+}) });
         if !open {
             out = Some(SyncOut::Close);
         }
@@ -545,11 +694,11 @@ impl SyncWin {
         {
             {
                 let mut recompare = false;
-                egui::Grid::new("sync-head").num_columns(3).spacing([10.0, 4.0]).show(ui, |ui| {
-                    for (side, dir) in [("Ліворуч:", &mut self.left), ("Праворуч:", &mut self.right)] {
-                        ui.label(crate::i18n::t(side));
-                        if ui.add_enabled(!busy, egui::Button::new(crate::i18n::t("Вибрати…")).small()).clicked() {
-                            if let Some(d) = crate::install::pick_folder_titled(dir, crate::i18n::t(side).trim_end_matches(':')) {
+                egui::Grid::new("sync-head").num_columns(3).spacing([12.0, 8.0]).show(ui, |ui| {
+                    for (side, dir) in [(k!("Ліворуч:"), &mut self.left), (k!("Праворуч:"), &mut self.right)] {
+                        ui.label(side.t());
+                        if ui.add_enabled(!busy, egui::Button::new(crate::i18n::t("Вибрати…"))).clicked() {
+                            if let Some(d) = crate::install::pick_folder_titled(dir, side.t().trim_end_matches(':')) {
                                 *dir = d;
                                 recompare = true;
                             }
@@ -560,7 +709,7 @@ impl SyncWin {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, crate::menuicons::gbutton(ui, crate::i18n::t("⇄ Поміняти сторони"))).clicked() {
+                    if ui.add_enabled(!busy, crate::menuicons::gbutton(ui, k!("⇄ Поміняти сторони"))).clicked() {
                         std::mem::swap(&mut self.left, &mut self.right);
                         recompare = true;
                     }
@@ -572,17 +721,24 @@ impl SyncWin {
                         .on_hover_text(crate::i18n::t("Праворуч стане точною копією лівої: відмінне перезаписується, зайве — у Кошик"));
                     ui.radio_value(&mut self.mode, Mode::TwoWay, crate::i18n::t("В обидва боки"))
                         .on_hover_text(crate::i18n::t("Нові й новіші файли копіюються в обидва боки"));
+                    let modes = [
+                        (k!("Оновити праворуч"), k!("Скопіювати нові й новіші файли зліва направо")),
+                        (k!("Дзеркало праворуч"), k!("Праворуч стане точною копією лівої: відмінне перезаписується, зайве — у Кошик")),
+                        (k!("В обидва боки"), k!("Нові й новіші файли копіюються в обидва боки")),
+                    ];
+                    let all: Vec<String> = modes.iter().map(|(a, b)| format!("{}: {}", a.t(), b.t())).collect();
+                    crate::app::help_mark(ui, &all.join("\n"));
                     if before != self.mode {
                         for it in &mut self.items {
-                            it.action = default_action(it.kind, self.mode);
+                            it.action = it.by_mode(self.mode);
                         }
                     }
                 });
                 ui.horizontal(|ui| {
                     let o = self.opts;
                     ui.checkbox(&mut self.opts.recursive, crate::i18n::t("У підтеках"));
-                    ui.checkbox(&mut self.opts.content, crate::i18n::t("Порівнювати вміст"))
-                        .on_hover_text(crate::i18n::t("Файли однакового розміру з різною датою перевіряються побайтово"));
+                    ui.checkbox(&mut self.opts.content, crate::i18n::t("Порівнювати вміст"));
+                    crate::app::help_mark(ui, crate::i18n::t("Файли однакового розміру з різною датою перевіряються побайтово"));
                     ui.checkbox(&mut self.opts.hidden, crate::i18n::t("Приховані й системні"));
                     recompare |= o != self.opts;
                     let before = self.filter;
@@ -597,18 +753,20 @@ impl SyncWin {
                     .response
                     .on_hover_text(crate::i18n::t("Порівнювати лише файли, що проходять збережений фільтр (Інструменти → Бібліотека фільтрів)"));
                     recompare |= before != self.filter;
-                    if ui.add_enabled(!busy, crate::menuicons::gbutton(ui, crate::i18n::t("🔍 Порівняти знову"))).clicked() {
+                    if ui.add_enabled(!busy, crate::menuicons::gbutton(ui, k!("🔍 Порівняти знову"))).clicked() {
                         recompare = true;
                     }
                 });
                 ui.horizontal(|ui| {
                     let o = self.opts;
-                    ui.checkbox(&mut self.opts.ignore_dst, crate::i18n::t("Ігнорувати різницю в 1 год")).on_hover_text(crate::i18n::t("Літній час, флешки з FAT: файли, що відрізняються рівно на годину, вважаються однаковими"));
+                    ui.checkbox(&mut self.opts.ignore_dst, crate::i18n::t("Ігнорувати різницю в 1 год"));
+                    crate::app::help_mark(ui, crate::i18n::t("Літній час, флешки з FAT: файли, що відрізняються рівно на годину, вважаються однаковими"));
                     ui.checkbox(&mut self.opts.ignore_secs, crate::i18n::t("Ігнорувати секунди")).on_hover_text(crate::i18n::t("Час порівнюється з точністю до хвилини (FAT, FTP)"));
-                    ui.checkbox(&mut self.opts.delete_first, crate::i18n::t("Спершу видалити зайве")).on_hover_text(crate::i18n::t("У «Дзеркалі»: видалити зайве перед копіюванням — якщо на диску мало місця"));
+                    ui.checkbox(&mut self.opts.delete_first, crate::i18n::t("Спершу видалити зайве"));
+                    crate::app::help_mark(ui, crate::i18n::t("У «Дзеркалі»: видалити зайве перед копіюванням — якщо на диску мало місця"));
                     recompare |= (o.ignore_dst, o.ignore_secs) != (self.opts.ignore_dst, self.opts.ignore_secs);
                     ui.separator();
-                    ui.add(egui::TextEdit::singleline(&mut self.task_name).desired_width(140.0).hint_text(crate::i18n::t("назва завдання")));
+                    ui.add(egui::TextEdit::singleline(&mut self.task_name).desired_width(170.0).hint_text(crate::i18n::t("назва завдання")));
                     if ui.add_enabled(self.ready() && !self.task_name.trim().is_empty(), egui::Button::new(crate::i18n::t("Зберегти завдання"))).on_hover_text(crate::i18n::t("Пара тек, режим, параметри й фільтр — у меню «Інструменти → Завдання синхронізації»")).clicked() {
                         *out = Some(SyncOut::SaveTask(self.task()));
                     }
@@ -619,23 +777,23 @@ impl SyncWin {
                 ui.separator();
 
                 if !self.ready() {
-                    ui.add_space(20.0);
+                    ui.add_space(16.0);
                     ui.vertical_centered(|ui| ui.label(RichText::new(crate::i18n::t("Виберіть дві різні теки, щоб порівняти їх")).size(16.0).color(crate::theme::pal().status)));
-                    ui.add_space(20.0);
+                    ui.add_space(16.0);
                 } else if let Some(j) = &self.job {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new());
                         ui.label(crate::tr!("Порівнюю… переглянуто {}", plural(j.dirs.load(Ordering::Relaxed) as usize, crate::i18n::t("теку"), crate::i18n::t("теки"), crate::i18n::t("тек"))));
-                        if crate::menuicons::gbtn(ui, crate::i18n::t("⏹ Зупинити")).clicked() {
+                        if crate::menuicons::gbtn(ui, k!("⏹ Зупинити")).clicked() {
                             j.cancel.store(true, Ordering::Relaxed);
                         }
                     });
                 } else if self.compared && self.items.is_empty() && self.unread.is_empty() {
-                    ui.add_space(20.0);
+                    ui.add_space(16.0);
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new(crate::tr!("Теки однакові ({})", plural(self.same, crate::i18n::t("файл"), crate::i18n::t("файли"), crate::i18n::t("файлів")))).size(16.0))
                     });
-                    ui.add_space(20.0);
+                    ui.add_space(16.0);
                 } else if self.compared {
                     if !self.unread.is_empty() {
                         let names: Vec<String> = self.unread.iter().take(20).map(|p| if p.as_os_str().is_empty() { "\\".into() } else { p.display().to_string() }).collect();
@@ -658,7 +816,7 @@ impl SyncWin {
                     if nd > 0 {
                         parts.push(crate::tr!("у Кошик: {nd}", nd));
                     }
-                    let total = nr + nl + nd;
+                    let total = self.items.iter().filter(|i| i.action != SyncAction::Skip).count();
                     if self.compared {
                         ui.label(crate::tr!("Відмінностей: {} · однакових: {}{}", self.items.len(), self.same, if parts.is_empty() { String::new() } else { format!(" · {}", parts.join(" · ")) }));
                     }
@@ -666,7 +824,7 @@ impl SyncWin {
                         if ui.button(crate::i18n::t("Закрити")).clicked() {
                             *out = Some(SyncOut::Close);
                         }
-                        let (t, tip) = if self.docked { (crate::i18n::t("↗ Окремим вікном"), crate::i18n::t("Показати синхронізацію окремим вікном")) } else { (crate::i18n::t("⬇ У нижню панель"), crate::i18n::t("Показати синхронізацію вкладкою нижньої панелі поруч із пошуком і журналом")) };
+                        let (t, tip) = if self.docked { (k!("↗ Окремим вікном"), crate::i18n::t("Показати синхронізацію окремим вікном")) } else { (k!("⬇ У нижню панель"), crate::i18n::t("Показати синхронізацію вкладкою нижньої панелі поруч із пошуком і журналом")) };
                         if crate::menuicons::gbtn(ui, t).on_hover_text(tip).clicked() {
                             *out = Some(SyncOut::Dock(!self.docked));
                         }
@@ -677,7 +835,8 @@ impl SyncWin {
                             .add_enabled(total > 0 && !busy && self.ready(), crate::app::main_button(crate::tr!("▶ Синхронізувати ({total})", total).trim_start_matches('▶')))
                             .clicked()
                         {
-                            self.run(ctx, nr, nl, nd);
+                            let (gone, lost) = (self.to_delete(), self.lost());
+                            *out = Some(if gone.is_empty() && lost.is_empty() { SyncOut::Run } else { SyncOut::Ask(gone, lost, self.items.iter().filter(|i| i.hides()).map(|i| i.rel.clone()).collect()) });
                         }
                     });
                 });
@@ -685,28 +844,57 @@ impl SyncWin {
         }
     }
 
-    fn run(&mut self, ctx: &egui::Context, nr: usize, nl: usize, nd: usize) {
+    pub fn works(&self) -> bool {
+        self.exec.is_some()
+    }
+
+    /// What will go to the Recycle Bin.
+    fn to_delete(&self) -> Vec<PathBuf> {
+        let mut v = plan(&self.left, &self.right, &self.items).delete;
+        v.extend(self.items.iter().filter(|i| i.swaps()).map(|i| if i.action == SyncAction::ToRight { &self.right } else { &self.left }.join(&i.rel)));
+        v
+    }
+
+    /// What will be deleted or replaced and could not be brought back.
+    fn lost(&self) -> Vec<PathBuf> {
+        let p = plan(&self.left, &self.right, &self.items);
+        let replaced = p.to_right.iter().chain(&p.to_left).filter(|(_, d)| d.exists()).map(|(_, d)| d.clone());
+        p.delete.iter().cloned().chain(replaced).filter(|d| crate::win::no_way_back(d).is_some()).collect()
+    }
+
+    /// The synchronization as a job for the queue: its title, details, and the work.
+    pub fn job(&mut self) -> (String, String, impl FnOnce() -> Result<Option<Undo>, String> + Send + 'static) {
         let mut p = plan(&self.left, &self.right, &self.items);
+        p.at = self.compared_at;
         p.delete_first = self.opts.delete_first;
         let slot: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
-        let (s2, c) = (slot.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let r = execute(&p);
-            *s2.lock().unwrap() = Some(r);
-            c.request_repaint();
-        });
+        let s2 = slot.clone();
         self.exec = Some(slot);
         let mut parts = Vec::new();
-        if nr > 0 {
-            parts.push(format!("→ {nr}"));
+        if !p.to_right.is_empty() {
+            parts.push(format!("→ {}", p.to_right.len()));
         }
-        if nl > 0 {
-            parts.push(format!("← {nl}"));
+        if !p.to_left.is_empty() {
+            parts.push(format!("← {}", p.to_left.len()));
         }
-        if nd > 0 {
-            parts.push(crate::tr!("у Кошик {nd}", nd));
+        if !p.delete.is_empty() {
+            parts.push(crate::tr!("у Кошик {nd}", p.delete.len()));
         }
         self.exec_summary = crate::tr!("Синхронізовано: {}", parts.join(", "));
+        let all: Vec<PathBuf> = p.to_right.iter().chain(&p.to_left).map(|x| x.1.clone()).chain(p.delete.iter().cloned()).collect();
+        let name = |d: &Path| d.file_name().map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let title = crate::tr!("Синхронізація «{}» і «{}»: {}", name(&self.left), name(&self.right), parts.join(", "));
+        (title, crate::jobs::detail(&all, None), move || {
+            let (r, undo) = execute(&p);
+            *s2.lock().unwrap() = Some(r.clone());
+            match r {
+                Ok(()) => Ok(undo),
+                Err(e) => {
+                    *crate::copier::PART.lock().unwrap() = undo;
+                    Err(e)
+                }
+            }
+        })
     }
 
     fn table(&mut self, ui: &mut Ui) {
@@ -716,8 +904,17 @@ impl SyncWin {
         let h = (ui.available_height() - if self.docked { 96.0 } else { 80.0 }).max(60.0);
         // all the width that is left goes to the names; resizable columns shrank to their contents instead
         const SIDE: f32 = 190.0;
-        const ACTION: f32 = 110.0;
-        let name = (ui.available_width() - 2.0 * SIDE - ACTION - 3.0 * ui.spacing().item_spacing.x - 14.0).max(200.0);
+        // all the buttons are as wide as the widest one in the language in use: with a fixed width “🗑 праворуч” stuck out
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let words = [k!("пропустити"), k!("🗑 праворуч"), k!("🗑 ліворуч")].map(|t| ui.painter().layout_no_wrap(crate::menuicons::Caption::from(t).bare().to_string(), font.clone(), egui::Color32::WHITE).size().x);
+        let button = (words.into_iter().fold(0.0, f32::max) + 16.0 + ui.spacing().icon_spacing + 2.0 * ui.spacing().button_padding.x).ceil().max(100.0);
+        let action = button + 10.0;
+        // rows of a list are lower than controls
+        let was = ui.spacing().clone();
+        ui.spacing_mut().interact_size.y = 18.0;
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.spacing_mut().button_padding.y = 1.0;
+        let name = (ui.available_width() - 2.0 * SIDE - action - 3.0 * ui.spacing().item_spacing.x - 14.0).max(200.0);
         TableBuilder::new(ui)
             .striped(true)
             .resizable(false)
@@ -727,7 +924,7 @@ impl SyncWin {
             .cell_layout(Layout::left_to_right(Align::Center))
             .column(Column::exact(name).clip(true))
             .column(Column::exact(SIDE).clip(true))
-            .column(Column::exact(ACTION))
+            .column(Column::exact(action))
             .column(Column::exact(SIDE).clip(true))
             .header(22.0, |mut h| {
                 for t in [crate::i18n::t("Шлях"), crate::i18n::t("Ліворуч"), crate::i18n::t("Дія"), crate::i18n::t("Праворуч")] {
@@ -774,13 +971,13 @@ impl SyncWin {
                     });
                     row.col(|ui| {
                         let (txt, c) = match it.action {
-                            SyncAction::Skip => (crate::i18n::t("пропустити"), crate::theme::pal().dim),
-                            SyncAction::ToRight => ("  ───▶  ", crate::menuicons::tone_color(crate::menuicons::Tone::Green)),
-                            SyncAction::ToLeft => ("  ◀───  ", crate::menuicons::tone_color(crate::menuicons::Tone::Green)),
-                            SyncAction::DeleteRight => (crate::i18n::t("🗑 праворуч"), crate::theme::pal().error),
-                            SyncAction::DeleteLeft => (crate::i18n::t("🗑 ліворуч"), crate::theme::pal().error),
+                            SyncAction::Skip => (k!("пропустити"), crate::theme::pal().dim),
+                            SyncAction::ToRight => (k!("  ───▶  "), crate::menuicons::tone_color(crate::menuicons::Tone::Green)),
+                            SyncAction::ToLeft => (k!("  ◀───  "), crate::menuicons::tone_color(crate::menuicons::Tone::Green)),
+                            SyncAction::DeleteRight => (k!("🗑 праворуч"), crate::theme::pal().error),
+                            SyncAction::DeleteLeft => (k!("🗑 ліворуч"), crate::theme::pal().error),
                         };
-                        let r = ui.add(crate::menuicons::gbutton_c(ui, txt, Some(c)).min_size(egui::vec2(100.0, 18.0)));
+                        let r = ui.add(crate::menuicons::gbutton_c(ui, txt, Some(c)).min_size(egui::vec2(button, 18.0)));
                         if r.clicked() {
                             let v = it.valid_actions();
                             let i = v.iter().position(|a| *a == it.action).unwrap_or(0);
@@ -793,6 +990,7 @@ impl SyncWin {
                     });
                 });
             });
+        *ui.spacing_mut() = was;
     }
 }
 
@@ -843,7 +1041,72 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_files_left_out_stays() {
+        let d = std::env::temp_dir().join(format!("teka-sync-more-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (l, r) = (d.join("l"), d.join("r"));
+        std::fs::create_dir_all(&l).unwrap();
+        for f in ["extra/a.jpg", "extra/deep/b.txt", "whole/c.jpg"] {
+            std::fs::create_dir_all(r.join(f).parent().unwrap()).unwrap();
+            std::fs::write(r.join(f), "x").unwrap();
+        }
+        assert!(std::process::Command::new("attrib").arg("+h").arg(r.join("extra/deep/b.txt")).status().unwrap().success());
+        let mut o = Opts { recursive: true, content: false, hidden: false, ignore_dst: false, ignore_secs: false, delete_first: false };
+        let (no, n) = (AtomicBool::new(false), AtomicU64::new(0));
+        let c = compare(&l, &r, o, Mode::Mirror, &no, &n, None);
+        let mut v: Vec<String> = c.items.iter().map(|i| i.rel.to_string_lossy().replace('\\', "/")).collect();
+        v.sort();
+        assert!(c.unread.is_empty() && c.items.iter().all(|i| i.action == SyncAction::DeleteRight), "{:?}", c.unread);
+        assert_eq!(v, ["extra/a.jpg", "whole"]);
+        o.recursive = false;
+        let c = compare(&l, &r, o, Mode::Mirror, &no, &n, None);
+        assert_eq!(c.items.iter().filter(|i| i.action == SyncAction::Skip).count(), 1);
+        // a file on the left, a folder on the right; compared in one mode and changed to another afterwards, as in the window
+        o.recursive = true;
+        std::fs::write(l.join("extra"), "a file").unwrap();
+        for first in [Mode::Update, Mode::Mirror, Mode::TwoWay] {
+            let mut c = compare(&l, &r, o, first, &no, &n, None);
+            let i = c.items.iter_mut().find(|i| i.rel == Path::new("extra")).unwrap();
+            assert!([Mode::Update, Mode::Mirror, Mode::TwoWay].iter().all(|m| i.by_mode(*m) == SyncAction::Skip) && !i.hides());
+            i.action = SyncAction::ToRight;
+            assert!(i.hides());
+        }
+        std::fs::remove_file(l.join("extra")).unwrap();
+        // everything counts: the folder goes as a whole
+        o = Opts { hidden: true, recursive: true, ..o };
+        assert_eq!(compare(&l, &r, o, Mode::Mirror, &no, &n, None).items.len(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The mode changed while the folders were compared: the rows are of the mode that is shown.
+    #[test]
+    fn the_mode_shown_is_the_one_carried_out() {
+        let d = std::env::temp_dir().join(format!("teka-sync-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (l, r) = (d.join("l"), d.join("r"));
+        for (p, age) in [(&l, 9000), (&r, 0)] {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::write(p.join("a.txt"), format!("{age}")).unwrap();
+            std::fs::File::options().write(true).open(p.join("a.txt")).unwrap().set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let mut w = SyncWin::new(l, r, false, Vec::new(), &ctx);
+        w.mode = Mode::Mirror;
+        w.start_compare(&ctx);
+        w.mode = Mode::Update;
+        let t = std::time::Instant::now();
+        while !w.compared && t.elapsed().as_secs() < 20 {
+            w.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(w.items.len(), 1);
+        assert!(w.items[0].kind == DiffKind::RightNewer && w.items[0].action == SyncAction::Skip);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn compare_and_mirror() {
+        let _g = crate::copier::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("teka-sync-{}", std::process::id()));
         let (l, r) = (base.join("L"), base.join("R"));
         std::fs::create_dir_all(l.join("sub")).unwrap();
@@ -881,7 +1144,7 @@ mod tests {
                 it.action = SyncAction::Skip;
             }
         }
-        execute(&plan(&l, &r, &items)).unwrap();
+        execute(&plan(&l, &r, &items)).0.unwrap();
         assert_eq!(std::fs::read_to_string(r.join("sub").join("deep.txt")).unwrap(), "новий вміст");
         assert!(r.join("new.txt").exists());
         let Compared { items: after, .. } = compare(&l, &r, o, Mode::Update, &no, &d, None);

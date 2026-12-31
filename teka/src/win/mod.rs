@@ -70,6 +70,8 @@ mod media;
 mod dialogs;
 mod props;
 mod openwith;
+mod menuskin;
+mod holders;
 pub use drives::*;
 pub use icons::*;
 pub use shell::*;
@@ -79,6 +81,8 @@ pub use media::*;
 pub use dialogs::*;
 pub use props::*;
 pub use openwith::*;
+pub use menuskin::*;
+pub use holders::*;
 
 #[cfg(test)]
 mod tests {
@@ -119,7 +123,9 @@ mod tests {
         assert_eq!(r.is_ok(), !small.exists(), "{r:?}");
         // a build server may have no bin
         assert!(r.is_ok() || std::env::var_os("CI").is_some(), "{r:?}");
-        let sparse = std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(&big).output().is_ok_and(|o| o.status.success());
+        // a release test has no console of its own: without the flag a black window flashed
+        use std::os::windows::process::CommandExt;
+        let sparse = std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(&big).creation_flags(0x0800_0000).output().is_ok_and(|o| o.status.success());
         if sparse && std::fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(8 << 40).is_ok() {
             assert!(recycle_only(&[big.clone()]).is_err());
             assert!(big.exists(), "deleted for good");

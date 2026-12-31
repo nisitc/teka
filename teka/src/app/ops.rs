@@ -28,6 +28,23 @@ impl App {
     pub(super) fn sync_out(&mut self, o: SyncOut) {
         match o {
             SyncOut::Close => self.sync = None,
+            SyncOut::Run => {
+                if let Some(w) = &mut self.sync {
+                    let (title, detail, work) = w.job();
+                    self.jobs.submit_d(title, detail, work);
+                }
+            }
+            SyncOut::Ask(gone, lost, hides) => {
+                // what cannot be brought back comes first
+                let (names_of, all) = if lost.is_empty() { (&gone, crate::tr!("У Кошик піде {what}:", what_of(&gone))) } else { (&lost, crate::tr!("Зникне назавжди, бо Кошик не прийме: {}", what_of(&lost))) };
+                let (rest, text) = (gone.iter().filter(|p| !lost.contains(p)).cloned().collect::<Vec<_>>(), all);
+                let gone = names_of.clone();
+                // the names, as many as can be read
+                let names: Vec<String> = gone.iter().take(8).map(|p| p.display().to_string()).collect();
+                let more = if gone.len() > names.len() { format!("\n… +{}", gone.len() - names.len()) } else { String::new() };
+                let hides = if hides.is_empty() { String::new() } else { format!("\n\n{}", crate::tr!("Там є файли, яких порівняння не показує (приховані або поза фільтром), вони зникнуть теж: {}", what_of(&hides))) };
+                self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Синхронізація").into(), text: format!("{text}\n{}{more}{}{hides}", names.join("\n"), if lost.is_empty() || rest.is_empty() { String::new() } else { format!("\n{}", crate::tr!("У Кошик піде ще {}", what_of(&rest))) }), danger: true, then: ConfirmThen::Sync });
+            }
             SyncOut::SaveTask(t) => {
                 let name = t.name.clone();
                 self.sync_tasks.retain(|x| x.name != t.name);
@@ -63,6 +80,173 @@ impl App {
             self.status(crate::i18n::t("Нічого не обрано"));
             return;
         }
+        // files of a browser or a mail program are not on disk yet
+        if let (Some(dir), Some(d)) = (crate::virtdrop::waiting(&paths[0]), dest.as_ref()) {
+            self.receive(dir, d.clone());
+            return;
+        }
+        self.run_op_new(op, paths, dest);
+    }
+
+    /// `run_op` for files that are on disk already.
+    fn run_op_new(&mut self, op: FileOp, paths: Vec<PathBuf>, dest: Option<PathBuf>) {
+        // the copy engine asks about every file that exists; archives and servers go past it and replaced silently (until
+        // 0.54), so the question is asked here
+        if let Some(d) = dest.as_ref().filter(|_| matches!(op, FileOp::Copy | FileOp::Move)) {
+            let ftp = |p: &Path| crate::ftp::is_ftp_path(p);
+            let archive = || paths[0].ancestors().skip(1).any(|a| a.is_file() && crate::archive::is_archive(a));
+            if ftp(&paths[0]) != ftp(d) || !ftp(d) && !ftp(&paths[0]) && archive() {
+                let names: Vec<PathBuf> = paths.iter().filter_map(|p| p.file_name()).map(PathBuf::from).collect();
+                let taken = self.taken(&names, d);
+                if !taken.is_empty() {
+                    self.ask_replace(&taken, d, ConfirmThen::Replace(op, paths, d.clone()));
+                    return;
+                }
+                // a folder of a server that is not open anywhere: what is in it is not known, and a server replaces without a word
+                if ftp(d) && !self.is_listed(d) {
+                    let name = d.to_string_lossy().trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
+                    let text = crate::tr!("Теку «{}» на сервері не відкрито, тож невідомо, чи є в ній файли з такими назвами. Якщо є, їх буде замінено. Копіювати?", name);
+                    self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Файл уже існує").into(), text, danger: true, then: ConfirmThen::Op(op, paths, d.clone()) });
+                    return;
+                }
+            }
+        }
+        self.run_op_sure(op, paths, dest);
+    }
+
+    /// Files from another program into `dest`, as soon as it has given them.
+    pub(super) fn receive(&mut self, dir: PathBuf, dest: PathBuf) {
+        self.receiving.push((dir, dest));
+        self.poll_received();
+        if !self.receiving.is_empty() {
+            self.status(crate::i18n::t("Чекаю на файли від іншої програми…"));
+        }
+    }
+
+    /// Always a copy, also with Shift: the program keeps its own (a mail program would delete the letter).
+    pub(super) fn poll_received(&mut self) {
+        for (dir, dest) in std::mem::take(&mut self.receiving) {
+            // one question at a time
+            let r = if self.dialog.is_some() { None } else { crate::virtdrop::poll(&dir) };
+            match r {
+                None => self.receiving.push((dir, dest)),
+                Some(Ok(files)) => self.run_op_new(FileOp::Copy, files, Some(dest)),
+                Some(Err(e)) => self.status(e),
+            }
+        }
+    }
+
+    /// The tabs of all windows.
+    fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.panes.iter().chain(self.wins.iter().chain(self.parked.iter()).flat_map(|w| w.panes.iter())).flat_map(|p| p.tabs.iter())
+    }
+
+    /// Whether the list of this folder of a server is known: it is open in some tab.
+    fn is_listed(&self, dir: &Path) -> bool {
+        let want = dir.to_string_lossy().trim_end_matches('/').to_string();
+        self.all_tabs().any(|t| t.loaded && matches!(&t.loc, Loc::Ftp(b, path) if format!("{b}{path}").trim_end_matches('/') == want))
+    }
+
+    /// Those of the names that the folder already has; for a folder on a server — by the list on the screen.
+    pub(super) fn taken(&self, names: &[PathBuf], dir: &Path) -> Vec<PathBuf> {
+        if !crate::ftp::is_ftp_path(dir) {
+            return names.iter().filter(|n| std::fs::symlink_metadata(dir.join(n)).is_ok()).cloned().collect();
+        }
+        let want = dir.to_string_lossy().trim_end_matches('/').to_string();
+        let there: std::collections::HashSet<&str> = self
+            .all_tabs()
+            .filter(|t| matches!(&t.loc, Loc::Ftp(b, path) if format!("{b}{path}").trim_end_matches('/') == want))
+            .flat_map(|t| t.entries.iter().map(|e| e.name.as_str()))
+            .collect();
+        names.iter().filter(|n| there.contains(n.to_string_lossy().as_ref())).cloned().collect()
+    }
+
+    pub(super) fn ask_replace(&mut self, taken: &[PathBuf], dir: &Path, then: ConfirmThen) {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string());
+        let mut text = crate::tr!("У теці «{}» вже є {what}. Замінити?", name, what_of(taken));
+        // before the answer, not after it
+        if crate::ftp::is_ftp_path(dir) {
+            text += &format!("\n{}", crate::i18n::t("На сервері Кошика немає: старі файли повернути не вийде."));
+        } else {
+            let lost: Vec<PathBuf> = taken.iter().map(|n| dir.join(n)).filter(|p| win::no_way_back(p).is_some()).collect();
+            if !lost.is_empty() {
+                text += &format!("\n{}", crate::tr!("Повернути не вийде, бо Кошик їх не прийме: {}", what_of(&lost)));
+            }
+        }
+        self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Файл уже існує").into(), text, danger: true, then });
+    }
+
+    /// In background mode, too, this really closes Teka.
+    pub(super) fn quit(&mut self, ctx: &egui::Context) {
+        crate::background::request_quit();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Closing Teka stops what it is doing, and until 0.57.1 nothing was said: half of the files to be erased stayed, and the
+    /// user thought them gone. `true` — the question stands on the screen.
+    pub(super) fn asks_before_quit(&mut self) -> bool {
+        if matches!(&self.dialog, Some(Dialog::Confirm { then: ConfirmThen::Quit, .. })) {
+            return true;
+        }
+        let now = crate::copier::current();
+        // a question of the copy is on the screen already and would cover this one
+        let asking = now.as_ref().is_some_and(|c| c.conflict.lock().unwrap().is_some() || c.failure.lock().unwrap().is_some());
+        if asking || now.is_none() && self.jobs.busy() == 0 {
+            return false;
+        }
+        let what = self.jobs.running_title().unwrap_or_else(|| now.map(|c| c.title().to_string()).unwrap_or_default());
+        let text = crate::tr!("Ще триває: {}.\nЯкщо закрити «Теку» зараз, робота зупиниться на півдорозі: файли, до яких не дійшла черга, лишаться як є.", what);
+        self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Закрити «Теку»").into(), text, danger: true, then: ConfirmThen::Quit });
+        true
+    }
+
+    pub(super) fn join(&mut self, parts: Vec<PathBuf>, out: PathBuf) {
+        let name = out.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.jobs.submit(crate::tr!("Об'єднання {} частин у «{name}»", parts.len(), name), move || crate::tools::join_files(&parts, &out));
+    }
+
+    /// Undo a log entry; when it would throw away files changed since then, it asks first.
+    pub(super) fn undo_entry(&mut self, i: usize, sure: bool) {
+        let c = if sure { crate::jobs::Checked { all: true, ..Default::default() } } else { self.jobs.check(i) };
+        let (changed, away) = (c.changed, c.away);
+        // the user has deleted the originals since then: what the undo takes away is all there is
+        let mut last = (!c.last.is_empty()).then(|| crate::tr!("Це останній примірник, бо оригіналу вже немає або він тепер інший: {}", what_of(&c.last)));
+        if !c.all {
+            let more = crate::i18n::t("Перевірено не все: файлів дуже багато або диск відповідає повільно. Серед них можуть бути змінені файли й останні примірники.");
+            last = Some(last.map_or(more.to_string(), |l| format!("{l}\n\n{more}")));
+        }
+        if !away.is_empty() || !c.bin && !sure {
+            let first = if c.bin { crate::tr!("Кошик не прийме {}: видалити назавжди?\nЦе не можна відмінити.", what_of(&away)) } else { crate::i18n::t("Кошик може не прийняти цих файлів, тоді вони зникнуть назавжди.").to_string() };
+            let mut text = format!("{}\n{first}", self.jobs.title(i));
+            if !changed.is_empty() {
+                text += &format!("\n{}", crate::tr!("Відтоді змінено: {}", what_of(&changed)));
+            }
+            if let Some(l) = last {
+                text += &format!("\n\n{l}");
+            }
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text, danger: true, then: ConfirmThen::UndoForGood(i) });
+            return;
+        }
+        if !changed.is_empty() {
+            let names: Vec<String> = changed.iter().take(6).map(|p| p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())).collect();
+            let more = if changed.len() > names.len() { format!(" … +{}", changed.len() - names.len()) } else { String::new() };
+            let text = format!("{}\n", self.jobs.title(i)) + crate::tr!("Відтоді змінено: {}. Скасування прибере їх у Кошик разом зі змінами.", format!("{}{more}", names.join(", "))).as_str() + last.map_or_else(String::new, |l| format!("\n\n{l}")).as_str();
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text, danger: true, then: ConfirmThen::Undo(i) });
+            return;
+        }
+        if let Some(l) = last {
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Скасувати дію").into(), text: format!("{}\n{l}", self.jobs.title(i)), danger: true, then: ConfirmThen::Undo(i) });
+            return;
+        }
+        self.undoing = self.jobs.undo(i);
+        if let Some((_, what)) = &self.undoing {
+            let what = what.clone();
+            self.status(crate::tr!("Скасовую: {t}", what));
+        }
+    }
+
+    /// `run_op` after the question about replacing.
+    pub(super) fn run_op_sure(&mut self, op: FileOp, paths: Vec<PathBuf>, dest: Option<PathBuf>) {
         // FTP: downloading, uploading, deleting
         if crate::ftp::is_ftp_path(&paths[0]) {
             let dirs: std::collections::HashSet<PathBuf> = self.tab(self.active).entries.iter().filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
@@ -71,8 +255,7 @@ impl App {
             match (op, dest) {
                 (FileOp::Copy | FileOp::Move, Some(d)) if !crate::ftp::is_ftp_path(&d) => {
                     self.jobs.submit_net(crate::tr!("Завантаження {what} з сервера", what), move || {
-                        let created = crate::ftp::download(&items, &d)?;
-                        Ok((!created.is_empty()).then_some(Undo::Recycle(created)))
+                        crate::copier::with_old_kept(|| crate::ftp::download(&items, &d))
                     });
                 }
                 (FileOp::Delete | FileOp::Recycle, _) => {
@@ -87,7 +270,13 @@ impl App {
             match op {
                 FileOp::Copy | FileOp::Move => {
                     let what = plural(paths.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
-                    self.jobs.submit_net(crate::tr!("Вивантаження {what} на сервер", what), move || crate::ftp::upload(&paths, &d).map(|_| None));
+                    self.jobs.submit_net(crate::tr!("Вивантаження {what} на сервер", what), move || {
+                        let r = crate::ftp::upload(&paths, &d).map(|_| None);
+                        if crate::virtdrop::is_ours(&paths[0]) {
+                            crate::virtdrop::forget(&paths);
+                        }
+                        r
+                    });
                 }
                 _ => self.status(crate::i18n::t("На FTP можна лише копіювати")),
             }
@@ -131,7 +320,73 @@ impl App {
                 return;
             }
         }
+        // our own question, in the language and the colours of Teka (until 0.56.2 the one of Windows)
+        if op == FileOp::Delete {
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Видалити назавжди").into(), text: crate::tr!("Видалити назавжди {what}?\nЦе не можна відмінити.", what_of(&paths)) + link_note(&paths).as_str(), danger: true, then: ConfirmThen::ForGood(paths) });
+            return;
+        }
         self.submit_op(op, paths, dest);
+    }
+
+    /// The whole archive into `dest`; a folder made for it (not the other pane) goes to the Recycle Bin on “Undo”.
+    pub(super) fn extract_all(&mut self, zip: PathBuf, dest: PathBuf, to_other: bool) {
+        let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.jobs.submit(crate::tr!("Розпакування «{name}»", name), move || {
+            std::fs::create_dir_all(&dest).map_err(|e| io_err(&e))?;
+            let created_dir = dest.read_dir().map(|mut r| r.next().is_none()).unwrap_or(false);
+            let u = crate::archive::extract(&zip, &[], &dest)?;
+            Ok(if created_dir && !to_other { crate::jobs::Undo::made(vec![dest], &[zip]) } else { u })
+        });
+    }
+
+    /// The names in the archive are known: extract it, or ask first.
+    pub(super) fn poll_extract(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some((rx, ..)) = &self.extract_wait else { return };
+        let names = match rx.try_recv() {
+            Ok(v) => v,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let Some((_, zip, dest)) = self.extract_wait.take() else { return };
+        match names {
+            Some(v) => {
+                let taken = self.taken(&v, &dest);
+                if taken.is_empty() {
+                    self.extract_all(zip, dest, true);
+                } else {
+                    self.ask_replace(&taken, &dest, ConfirmThen::ReplaceAll(zip, dest.clone()));
+                }
+            }
+            // extracting would fail the same way, or replace what nobody was asked about
+            None => self.status(crate::i18n::t("Архів пошкоджено — прочитати його не вдалося")),
+        }
+    }
+
+    /// What was cut has gone: nothing to paste a second time.
+    pub(super) fn forget_cut(&self, paths: &[PathBuf]) {
+        if win::clipboard_get_files().is_some_and(|(f, cut)| cut && f == paths) {
+            win::clipboard_clear();
+        }
+    }
+
+    /// Every deletion the user asks for goes through here, wherever the item stood (the list, the tree, the path bar): to the
+    /// Recycle Bin after the question if the settings want it; for good — Windows itself always asks.
+    pub(super) fn delete_paths(&mut self, paths: Vec<PathBuf>, perm: bool) {
+        if !perm && self.nav.confirm_recycle && !paths.is_empty() {
+            let (text, danger) = recycle_question(&paths);
+            self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Кошик").into(), text, danger, then: ConfirmThen::Recycle(paths) });
+            return;
+        }
+        if perm { self.run_op(FileOp::Delete, paths, None) } else { self.recycle_now(paths) }
+    }
+
+    /// To the Recycle Bin without a question, unless something would be gone for good.
+    pub(super) fn recycle_now(&mut self, paths: Vec<PathBuf>) {
+        match recycle_question(&paths) {
+            (text, true) => self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Кошик").into(), text, danger: true, then: ConfirmThen::Recycle(paths) }),
+            _ => self.run_op(FileOp::Recycle, paths, None),
+        }
     }
 
     /// Puts an operation into the queue — without checks and without asking (`run_op` does that).
@@ -147,23 +402,50 @@ impl App {
             .unwrap_or_default();
         let detail = crate::jobs::detail(&paths, dest.as_deref());
         match (op, dest) {
-            (FileOp::Copy, Some(d)) => self.jobs.submit_d(crate::tr!("Копіювання {what}{to}", what, to), detail, copy_job(paths, d)),
-            (FileOp::Move, Some(d)) => self.jobs.submit_d(crate::tr!("Переміщення {what}{to}", what, to), detail, move_job(paths, d)),
+            (FileOp::Copy, Some(d)) => self.jobs.submit_d(crate::tr!("Копіювання: {what}{to}", what, to), detail, copy_job(paths, d)),
+            (FileOp::Move, Some(d)) => self.jobs.submit_d(crate::tr!("Переміщення: {what}{to}", what, to), detail, move_job(paths, d)),
             (FileOp::Recycle, _) => self.jobs.submit_d(crate::tr!("У Кошик: {what}", what), detail, move || {
-                win::file_op(FileOp::Recycle, &paths, None).map(|_| None)
+                let since = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
+                let gone_from: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(p).is_ok()).cloned().collect();
+                let r = crate::copier::delete(&paths, false);
+                // only what is in the bin now: a drive without one deletes for good
+                let there = crate::recycle::deleted_since(since);
+                let back: Vec<PathBuf> = paths.into_iter().filter(|p| there.iter().any(|i| i.orig == *p)).collect();
+                let away: Vec<PathBuf> = gone_from.iter().filter(|p| !back.contains(p) && std::fs::symlink_metadata(p).is_err()).cloned().collect();
+                let mut steps = Vec::new();
+                if !back.is_empty() {
+                    steps.push(Undo::Restore(back, since));
+                }
+                if !away.is_empty() {
+                    steps.push(Undo::Gone(away));
+                }
+                let undo = if steps.len() > 1 { Some(Undo::Steps(steps)) } else { steps.pop() };
+                if r.is_err() {
+                    *crate::copier::PART.lock().unwrap() = undo.clone();
+                }
+                r.map(|_| undo)
             }),
-            (op, d) => self.jobs.submit_d(crate::tr!("Видалення назавжди: {what}", what), detail, move || {
-                win::file_op(op, &paths, d.as_deref()).map(|_| None)
+            (FileOp::Delete, _) => self.jobs.submit_d(crate::tr!("Видалення назавжди: {what}", what), detail, move || {
+                let had: Vec<PathBuf> = paths.iter().filter(|p| std::fs::symlink_metadata(p).is_ok()).cloned().collect();
+                let r = crate::copier::delete(&paths, true);
+                let gone: Vec<PathBuf> = had.into_iter().filter(|p| std::fs::symlink_metadata(p).is_err()).collect();
+                let undo = (!gone.is_empty()).then_some(Undo::Gone(gone));
+                if r.is_err() {
+                    *crate::copier::PART.lock().unwrap() = undo.clone();
+                }
+                r.map(|_| undo)
             }),
+            // a copy to nowhere
+            (FileOp::Copy | FileOp::Move, None) => {}
         }
     }
 
     pub(super) fn submit_dialog(&mut self) {
         let bad = |t: &str| t.is_empty() || t.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
         match self.dialog.take() {
-            Some(Dialog::Rename { path, text, first }) => {
-                if !self.rename_one(path.clone(), text.clone()) {
-                    self.dialog = Some(Dialog::Rename { path, text, first });
+            Some(Dialog::Rename { path, text, .. }) => {
+                if !self.rename_asked(path.clone(), text.clone()) {
+                    self.dialog = Some(Dialog::Rename { path, text, first: true });
                 }
             }
             Some(Dialog::SelectPattern { text, deselect, .. }) => self.select_pattern(&text, deselect),
@@ -233,12 +515,12 @@ impl App {
                 }
                 self.jobs.submit(crate::tr!("Стиснення в «{t}»", t), move || crate::archive::create(&files, &out));
             }
-            Some(Dialog::CollectionName { text, first, add, rename }) => {
+            Some(Dialog::CollectionName { text, first: _, add, rename }) => {
                 let t = text.trim().to_string();
                 let taken = self.collections.iter().any(|c| c.name == t) && rename.as_deref() != Some(t.as_str());
                 if t.is_empty() || taken {
                     self.status(if taken { crate::i18n::t("Колекція з такою назвою вже є") } else { crate::i18n::t("Назва не може бути порожньою") });
-                    self.dialog = Some(Dialog::CollectionName { text, first, add, rename });
+                    self.dialog = Some(Dialog::CollectionName { text, first: true, add, rename });
                     return;
                 }
                 match rename {
@@ -263,11 +545,11 @@ impl App {
                 }
                 self.save_config();
             }
-            Some(Dialog::NewFolder { dir, text, first }) => {
+            Some(Dialog::NewFolder { dir, text, first: _ }) => {
                 let t = text.trim().to_string();
                 if bad(&t) {
                     self.status(crate::i18n::t("Назва не може бути порожньою чи містити \\ / : * ? \" < > |"));
-                    self.dialog = Some(Dialog::NewFolder { dir, text, first });
+                    self.dialog = Some(Dialog::NewFolder { dir, text, first: true });
                     return;
                 }
                 if crate::ftp::is_ftp_path(&dir) {
@@ -280,14 +562,18 @@ impl App {
                         self.jobs.record(crate::tr!("Нова тека «{t}»", t), Some(Undo::Recycle(vec![new.clone()])));
                         self.select_new(new)
                     }
-                    Err(e) => self.status(crate::tr!("Не вдалося створити теку: {}", io_err(&e))),
+                    // the dialog stays with the name and says what is wrong
+                    Err(e) => {
+                        self.status(if new.exists() { crate::tr!("«{}» уже є в цій теці", t) } else { crate::tr!("Не вдалося створити теку: {}", io_err(&e)) });
+                        self.dialog = Some(Dialog::NewFolder { dir, text, first: true });
+                    }
                 }
             }
-            Some(Dialog::NewFile { dir, text, first }) => {
+            Some(Dialog::NewFile { dir, text, first: _ }) => {
                 let t = text.trim().to_string();
                 if bad(&t) || self.has_name(&t) {
                     self.status(if bad(&t) { crate::i18n::t("Назва не може бути порожньою чи містити \\ / : * ? \" < > |").to_string() } else { crate::tr!("«{}» уже є в цій теці", t) });
-                    self.dialog = Some(Dialog::NewFile { dir, text, first });
+                    self.dialog = Some(Dialog::NewFile { dir, text, first: true });
                     return;
                 }
                 self.jobs.submit_net(crate::tr!("Створення «{}» на сервері", t), move || crate::ftp::new_file(&dir, &t).map(|_| None));
@@ -365,8 +651,8 @@ impl App {
                 let mv = f.mv;
                 let to = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
                 self.jobs.submit(crate::tr!("{} з фільтром → «{to}»", if mv { crate::i18n::t("Переміщення") } else { crate::i18n::t("Копіювання") }, to), move || {
-                    let items = f.collect(&sel, &dest)?;
-                    crate::copyfilter::run(items, mv)
+                    let (items, unread) = f.collect(&sel, &dest)?;
+                    crate::copyfilter::run(items, mv, unread)
                 });
             }
             Some(Dialog::Convert(files, c)) if c.suffix.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) => {
@@ -386,18 +672,21 @@ impl App {
                 };
                 let what = plural(files.len(), crate::i18n::t("зображення"), crate::i18n::t("зображення"), crate::i18n::t("зображень"));
                 self.jobs.submit(crate::tr!("Перетворення: {what}", what), move || {
-                    let mut made = Vec::new();
+                    let (mut made, mut from) = (Vec::new(), Vec::new());
                     let mut errs = Vec::new();
                     for f in &files {
                         match crate::imaging::convert(f, &o) {
-                            Ok(p) => made.push(p),
+                            Ok(p) => {
+                                from.push(crate::jobs::Source { made: p.clone(), src: f.clone(), same: false });
+                                made.push(p);
+                            }
                             Err(e) => errs.push(e),
                         }
                     }
                     if !errs.is_empty() {
                         return Err(errs.join("; "));
                     }
-                    Ok((!made.is_empty()).then_some(Undo::Recycle(made)))
+                    Ok((!made.is_empty()).then_some(Undo::Copies { made, from }))
                 });
             }
             Some(Dialog::SelectAdvanced(c)) => {

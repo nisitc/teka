@@ -94,7 +94,20 @@ impl Entry {
 #[derive(Default, Clone)]
 pub struct TypeNames(HashMap<String, String>);
 
+/// Set in `Entry::attrs` beside the attributes of Windows (it uses no such bit): a symbolic link or a junction. The attribute
+/// “reparse point” alone says nothing, files of a cloud have it too.
+pub const ATTR_LINK: u32 = 0x4000_0000;
+
 impl TypeNames {
+    /// The type of an item: a link is called a link.
+    pub fn of(&mut self, e: &Entry) -> String {
+        match (e.attrs & ATTR_LINK != 0, e.is_dir) {
+            (true, true) => crate::i18n::t("Посилання на теку").into(),
+            (true, false) => crate::i18n::t("Посилання на файл").into(),
+            _ => self.get(&e.ext, e.is_dir),
+        }
+    }
+
     pub fn get(&mut self, ext: &str, is_dir: bool) -> String {
         let key = if is_dir { "/".to_string() } else { ext.to_string() };
         self.0.entry(key).or_insert_with(|| win::type_name(ext, is_dir)).clone()
@@ -136,7 +149,7 @@ pub fn read_raw(dir: &Path) -> std::io::Result<Vec<RawEntry>> {
                 let ft = |t: windows_sys::Win32::Foundation::FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
                 out.push(RawEntry {
                     name,
-                    attrs: fd.dwFileAttributes,
+                    attrs: fd.dwFileAttributes | if fd.dwFileAttributes & 0x400 != 0 && matches!(fd.dwReserved0, 0xA000_0003 | 0xA000_000C) { ATTR_LINK } else { 0 },
                     size: (fd.nFileSizeHigh as u64) << 32 | fd.nFileSizeLow as u64,
                     times: [ft(fd.ftLastWriteTime), ft(fd.ftCreationTime), ft(fd.ftLastAccessTime)],
                 });
@@ -175,7 +188,7 @@ pub fn list_dir(dir: &Path, show_hidden: bool, types: &mut TypeNames) -> std::io
             continue;
         }
         let mut en = entry_raw(dir.join(&r.name), r);
-        en.type_name = types.get(&en.ext, en.is_dir);
+        en.type_name = types.of(&en);
         out.push(en);
     }
     Ok(out)
@@ -220,7 +233,7 @@ pub fn list_dir_std(dir: &Path, show_hidden: bool, types: &mut TypeNames) -> std
             continue;
         }
         let mut en = make_entry(e.path(), e.file_name().to_string_lossy().into_owned(), &md);
-        en.type_name = types.get(&en.ext, en.is_dir);
+        en.type_name = types.of(&en);
         out.push(en);
     }
     Ok(out)
@@ -234,7 +247,7 @@ fn sort_name(path: &Path, attrs: u32, name: &str, is_dir: bool) -> Vec<u8> {
 
 /// An item from metadata (without the type name — the main thread fills it in through `TypeNames`).
 pub fn make_entry(path: PathBuf, name: String, md: &std::fs::Metadata) -> Entry {
-    let attrs = md.file_attributes();
+    let attrs = md.file_attributes() | if md.file_type().is_symlink() { ATTR_LINK } else { 0 };
     let is_dir = attrs & ATTR_DIRECTORY != 0;
     let ext = if is_dir {
         String::new()
@@ -458,6 +471,10 @@ impl SortKey {
         }
     }
     pub fn width(self) -> f32 {
+        // enough for the title in the language in use, but a long one does not make a wide column
+        self.data_width().max((self.title().chars().count() as f32 * 7.4 + 22.0).min(150.0))
+    }
+    fn data_width(self) -> f32 {
         match self {
             SortKey::SizeOnDisk => 100.0,
             SortKey::DirCount => 130.0,
@@ -603,7 +620,7 @@ pub fn group_of(e: &Entry, g: crate::format::GroupKey, today: Option<i64>) -> (u
         },
         G::Label => match e.label {
             0 => (99, crate::i18n::t("Без мітки").into()),
-            l => (l as u32, crate::i18n::t(crate::tools::label_name(l)).into()),
+            l => (l as u32, crate::i18n::saved(crate::tools::label_name(l)).into()),
         },
         G::Size => match e.size_val() {
             None => (0, crate::i18n::t("Теки").into()),
@@ -622,7 +639,7 @@ pub fn group_of(e: &Entry, g: crate::format::GroupKey, today: Option<i64>) -> (u
             SortKey::Label => group_of(e, G::Label, today),
             SortKey::Status => match e.status {
                 0 => (99, crate::i18n::t("Без значка").into()),
-                s => (s as u32, crate::i18n::t(crate::tools::status_name(s)).to_string()),
+                s => (s as u32, crate::i18n::saved(crate::tools::status_name(s)).to_string()),
             },
             SortKey::Modified | SortKey::Age => date_group(e.modified, today),
             SortKey::Created => date_group(e.created, today),
@@ -702,7 +719,7 @@ fn civil(z: i64) -> (i64, i64, i64) {
 // ---------------------------------------------------------------- formatting
 
 pub fn fmt_size(b: u64) -> String {
-    const U: [&str; 5] = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    const U: [crate::i18n::TextKey; 5] = [k!("Б"), k!("КБ"), k!("МБ"), k!("ГБ"), k!("ТБ")];
     if b < 1024 {
         return crate::tr!("{b} Б", b);
     }
@@ -720,7 +737,7 @@ pub fn fmt_size(b: u64) -> String {
         format!("{v:.2}")
     };
     let s = if crate::i18n::decimal_comma() { s.replace('.', ",") } else { s };
-    format!("{} {}", s, crate::i18n::t(U[i]))
+    format!("{} {}", s, U[i].t())
 }
 
 pub fn fmt_time(t: Option<SystemTime>) -> String {
@@ -740,22 +757,21 @@ pub fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
     format!("{n} {}", crate::i18n::plural_word(n, one, few, many))
 }
 
-/// An I/O error message in Ukrainian for common Windows codes.
+/// The text of any error in the language of Teka (`errtext.rs`). Never `e.to_string()` for what is shown (test
+/// `errors_are_translated`).
+pub fn any_err(e: &(dyn std::error::Error + 'static)) -> String {
+    crate::errtext::any(e)
+}
+
+/// The same for an error of reading or writing.
+/// What is in a folder; an error if it cannot be read to the end. `read_dir(…).flatten()` passes over that without a word: the
+/// copy of a closed folder was empty, and “done” was said (until 0.56.5).
+pub fn kids(d: &std::path::Path) -> Result<Vec<std::fs::DirEntry>, String> {
+    std::fs::read_dir(d).and_then(|r| r.collect()).map_err(|e| crate::tr!("«{}»: {}", d.display(), io_err(&e)))
+}
+
 pub fn io_err(e: &std::io::Error) -> String {
-    match e.raw_os_error() {
-        Some(2) => crate::i18n::t("Файл не знайдено").into(),
-        Some(3) => crate::i18n::t("Шлях не знайдено").into(),
-        Some(5) => crate::i18n::t("Доступ заборонено").into(),
-        Some(21) => crate::i18n::t("Пристрій не готовий").into(),
-        Some(32) => crate::i18n::t("Файл використовується іншою програмою").into(),
-        Some(86) | Some(1326) | Some(2202) => crate::i18n::t("Сервер не прийняв ім'я користувача або пароль").into(),
-        Some(53) | Some(67) => crate::i18n::t("Мережевий шлях не знайдено").into(),
-        Some(80) | Some(183) => crate::i18n::t("Об'єкт з такою назвою вже існує").into(),
-        Some(123) => crate::i18n::t("Неприпустима назва").into(),
-        Some(145) => crate::i18n::t("Тека не порожня").into(),
-        Some(1920) => crate::i18n::t("Файл недоступний системі").into(),
-        _ => e.to_string(),
-    }
+    crate::errtext::io(e)
 }
 
 #[cfg(test)]

@@ -17,13 +17,19 @@ impl App {
             }
             Action::Paste => {
                 let Some(dir) = self.cur_dir(p) else { return None };
-                if let Some((files, cut)) = win::clipboard_get_files() {
-                    if !files.is_empty() {
+                match win::clipboard_get_files() {
+                    Some((files, cut)) if !files.is_empty() => {
                         self.run_op(if cut { FileOp::Move } else { FileOp::Copy }, files, Some(dir));
-                        if cut {
+                        // a question is open: “No” must leave what was cut in the clipboard
+                        if cut && !matches!(&self.dialog, Some(Dialog::Confirm { then: ConfirmThen::Op(..) | ConfirmThen::Replace(..), .. })) {
                             win::clipboard_clear();
                         }
                     }
+                    // a text or a picture: without a word it looked as if the key did not work
+                    _ => match crate::virtdrop::from_clipboard() {
+                        Some(from) => self.receive(from, dir),
+                        None => self.status(crate::i18n::t("У буфері обміну немає файлів")),
+                    },
                 }
             }
             Action::Transfer { paths, dest, mv } => {
@@ -70,7 +76,9 @@ impl App {
                 }
                 let what = plural(paths.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"));
                 // “Undo” — back to the Recycle Bin
-                self.jobs.submit(crate::tr!("Відновлення з Кошика: {what}", what), move || {
+                let title = crate::tr!("Відновлення з Кошика: {what}", what);
+                self.tell = Some((title.clone(), crate::tr!("Відновлено з Кошика: {}", what)));
+                self.jobs.submit(title, move || {
                     let back = crate::recycle::restore(&paths)?;
                     Ok((!back.is_empty()).then_some(crate::jobs::Undo::Recycle(back)))
                 });
@@ -88,15 +96,7 @@ impl App {
             }
             Action::Delete(perm) => {
                 let paths = self.sel();
-                if !perm && self.nav.confirm_recycle && !paths.is_empty() {
-                    let what = match paths.as_slice() {
-                        [one] => crate::tr!("«{}»", one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| one.display().to_string())),
-                        _ => plural(paths.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів")),
-                    };
-                    self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Кошик").into(), text: crate::tr!("Перемістити в Кошик {what}?", what), danger: false, then: ConfirmThen::Recycle(paths) });
-                    return None;
-                }
-                self.run_op(if perm { FileOp::Delete } else { FileOp::Recycle }, paths, None);
+                self.delete_paths(paths, perm);
             }
             Action::StartRename => {
                 let sel = self.sel();
@@ -263,7 +263,13 @@ impl App {
                 self.status(if self.nav.power_select { crate::i18n::t("Режим Power: клік і стрілки не скидають виділення (пробіл / Insert — виділити)") } else { crate::i18n::t("Режим Power вимкнено") });
             }
             Action::RenameTo(path, text) => {
-                self.rename_one(path, text);
+                // a name that cannot be taken goes back into the field, not away
+                if !self.rename_asked(path.clone(), text.clone()) && self.props.is_none() {
+                    let t = self.tab_mut(p);
+                    if t.fmt.view == ViewMode::Details && t.entries.iter().any(|e| e.path == path) {
+                        t.rename = Some(InlineRename { path, text, first: true });
+                    }
+                }
             }
             Action::StartBatchRename => {
                 let sel = self.sel();
@@ -273,13 +279,11 @@ impl App {
                     self.dialog = Some(Dialog::BatchRename(Box::new(BatchRename::new(sel, self.rename_last.clone(), self.rename_presets.clone()))));
                 }
             }
+            // the question of a copy that is not finished is open, or the copy runs: “Undo” took back the one before it
+            Action::UndoRename if crate::copier::current().is_some() => self.status(crate::i18n::t("Спершу закінчіть або скасуйте те, що зараз триває")),
             Action::UndoRename => match self.jobs.last_undoable() {
-                Some(i) => {
-                    let t = self.jobs.journal[i].title.clone();
-                    self.jobs.undo(i);
-                    self.status(crate::tr!("Скасовую: {t}", t));
-                }
-                None => self.status(crate::i18n::t("Немає операції, яку можна скасувати (видалене відновлюється з Кошика)")),
+                Some(i) => self.undo_entry(i, false),
+                None => self.status(crate::i18n::t("Немає операції, яку можна скасувати")),
             },
             Action::StartSelectPattern(deselect) => {
                 if self.tab(p).loc != Loc::ThisPc {
@@ -340,6 +344,10 @@ impl App {
                     }
                 }
                 self.save_config();
+                // the icon stands in a column of its own, and that one is usually not shown
+                if st != 0 && !self.tab(p).fmt.cols.contains(&SortKey::Status) {
+                    self.status(crate::i18n::t("Значок стану поставлено. Його видно у стовпці «Стан»: правий клік по заголовку → Стовпці → Загальні"));
+                }
             }
             Action::OpenAttrs => {
                 let sel = self.sel();
@@ -352,14 +360,14 @@ impl App {
             Action::DropMenu { paths, dest } => {
                 use crate::ctxmenu::item;
                 // archive entries and server files do not exist on disk: they can only be copied
-                let real = paths.iter().all(|f| f.exists()) && dest.is_dir();
+                let real = paths.iter().all(|f| f.exists() && !crate::virtdrop::is_ours(f)) && dest.is_dir();
                 let same = paths.iter().all(|f| f.parent() == Some(dest.as_path()));
-                let mut items = vec![item("Копіювати сюди", "", Action::Transfer { paths: paths.clone(), dest: dest.clone(), mv: false })];
+                let mut items = vec![item(k!("Копіювати сюди"), "", Action::Transfer { paths: paths.clone(), dest: dest.clone(), mv: false })];
                 if real && !same {
-                    items.push(item("Перемістити сюди", "", Action::Transfer { paths: paths.clone(), dest: dest.clone(), mv: true }));
+                    items.push(item(k!("Перемістити сюди"), "", Action::Transfer { paths: paths.clone(), dest: dest.clone(), mv: true }));
                 }
                 if real {
-                    items.push(item("Створити ярлики тут", "", Action::ShortcutsIn { paths: paths.clone(), dest: dest.clone() }));
+                    items.push(item(k!("Створити ярлики тут"), "", Action::ShortcutsIn { paths: paths.clone(), dest: dest.clone() }));
                 }
                 match crate::shellmenu::drop_menu(&paths, real.then_some(dest.as_path()), items) {
                     Ok(crate::shellmenu::Picked::Teka(a)) => self.apply(a, ctx),
@@ -382,6 +390,25 @@ impl App {
                     _ => self.status(crate::i18n::t("Виберіть, на що створити посилання")),
                 }
             }
+            Action::StartErase => {
+                let sel = self.sel();
+                if sel.is_empty() {
+                    self.status(crate::i18n::t("Виберіть файли або теки"));
+                } else if !sel.iter().all(|f| std::fs::symlink_metadata(f).is_ok()) || self.tab(p).loc == Loc::Recycle {
+                    self.status(crate::i18n::t("Стерти можна лише те, що лежить на диску: не в архіві, не на сервері й не в Кошику"));
+                } else if let Some(f) = sel.iter().find(|f| crate::erase::closed(f)) {
+                    self.status(crate::tr!("«{}»: {}", f.display(), crate::i18n::t("це місце належить Windows або програмам")));
+                } else {
+                    self.dialog = Some(Dialog::Erase(Box::new(crate::erase::EraseDlg::files(sel, ctx))));
+                }
+            }
+            Action::StartWipe(root) => {
+                if win::can_wipe(&root) {
+                    self.dialog = Some(Dialog::Erase(Box::new(crate::erase::EraseDlg::drive(root))));
+                } else {
+                    self.status(crate::i18n::t("Стерти вільне місце можна лише на диску цього комп'ютера"));
+                }
+            }
             Action::StartSplit => {
                 let file = self.tab(p).cursor_entry().filter(|e| !e.is_dir).map(|e| e.path.clone());
                 match (file, self.target_dir()) {
@@ -394,7 +421,17 @@ impl App {
                 match (any.as_deref().and_then(crate::tools::join_parts), self.target_dir()) {
                     (Some((parts, name)), Some(d)) => {
                         let out = d.join(&name);
-                        self.jobs.submit(crate::tr!("Об'єднання {} частин у «{name}»", parts.len(), name), move || crate::tools::join_files(&parts, &out));
+                        match crate::tools::join_doubt(&parts).filter(|_| !out.exists()) {
+                            Some(why) => {
+                                let text = format!("{why}\n{}", crate::i18n::t("Об'єднати все одно?"));
+                                self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Об'єднати частини").into(), text, danger: false, then: ConfirmThen::Join(parts, out) });
+                            }
+                            None => self.join(parts, out),
+                        }
+                    }
+                    (None, _) if any.as_deref().is_some_and(crate::tools::is_part) => {
+                        let n = any.as_deref().and_then(crate::tools::missing_part).unwrap_or_default();
+                        self.status(crate::tr!("Бракує частини «{}»", n));
                     }
                     _ => self.status(crate::i18n::t("Виберіть частину файлу (.001, .002, …)")),
                 }
@@ -443,16 +480,23 @@ impl App {
                 let on_selection = matches!(target, MenuTarget::Selection);
                 // “New ▸” in the menu of files too: a full folder has no empty place to click
                 let new_in = self.cur_dir(i).filter(|_| on_selection);
-                let intercept = matches!(target, MenuTarget::Selection | MenuTarget::Background(_)) || crumb.as_ref().is_some_and(|p| p.parent().is_some());
+                // a folder of the tree or of the path bar, but not a drive: until 0.54 Windows itself deleted and renamed the
+                // folders of the tree, without the question and past the log
+                let folder = crumb.clone().or_else(|| match &target {
+                    MenuTarget::Tree(p, _) => Some(p.clone()),
+                    _ => None,
+                });
+                let folder = folder.filter(|p| p.parent().is_some());
+                let intercept = matches!(target, MenuTarget::Selection | MenuTarget::Background(_)) || folder.is_some();
                 match crate::shellmenu::show(&files, bg.as_deref(), new_in.as_deref(), extended, intercept, items) {
                     Ok(Picked::Created(path)) => self.made_by_menu(path),
                     Ok(Picked::Teka(a)) => self.apply(a, ctx),
                     // “Delete”/“Rename” from the Windows menu go through Teka (log, renaming in the list)
                     Ok(Picked::Delete) if on_selection => self.apply(Action::Delete(extended), ctx),
                     Ok(Picked::Delete) if !matches!(target, MenuTarget::Drive(_)) => {
-                        self.run_op(if extended { FileOp::Delete } else { FileOp::Recycle }, files, None)
+                        self.delete_paths(files, extended)
                     }
-                    Ok(Picked::Rename) if crumb.is_some() => self.apply(Action::RenamePath(crumb.unwrap()), ctx),
+                    Ok(Picked::Rename) if folder.is_some() => self.apply(Action::RenamePath(folder.unwrap()), ctx),
                     Ok(Picked::Rename) if on_selection => self.apply(Action::StartRename, ctx),
                     Ok(Picked::Properties(path)) => self.props = Some(crate::propwin::PropWin::new(path, ctx)),
                     Ok(Picked::Invoked) => self.reload_all(),
@@ -488,13 +532,24 @@ impl App {
                     }
                     d
                 };
-                let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                self.jobs.submit(crate::tr!("Розпакування «{name}»", name), move || {
-                    std::fs::create_dir_all(&dest).map_err(|e| io_err(&e))?;
-                    let created_dir = dest.read_dir().map(|mut r| r.next().is_none()).unwrap_or(false);
-                    let u = crate::archive::extract(&zip, &[], &dest)?;
-                    Ok(if created_dir && !to_other { Some(crate::jobs::Undo::Recycle(vec![dest])) } else { u })
-                });
+                if to_other {
+                    // the names are read in the background: 7-Zip or a slow drive would stop the window
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let z = zip.clone();
+                    std::thread::spawn(move || {
+                        let names = crate::archive::items(&z).ok().map(|v| {
+                            let mut tops: Vec<PathBuf> = v.iter().filter_map(|it| it.0.split('/').next()).map(PathBuf::from).collect();
+                            tops.sort();
+                            tops.dedup();
+                            tops
+                        });
+                        let _ = tx.send(names);
+                        crate::win::wake();
+                    });
+                    self.extract_wait = Some((rx, zip, dest));
+                    return None;
+                }
+                self.extract_all(zip, dest, to_other);
             }
             Action::StartZip => {
                 let files = self.sel();

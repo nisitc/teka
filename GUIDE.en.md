@@ -33,6 +33,7 @@ Not sure where something is? **Right-click** a file, a folder, a tab or a column
 | Panes one above the other | **Ctrl+F6** |
 | Browse both panes together | **Ctrl+Alt+L** or Panes ▾ → Link panes |
 | Open a second window | **Ctrl+N** |
+| Drive buttons above the list | Settings… → File list → Display → Drive buttons |
 | Add a folder to favorites | Right-click → “Add to favorites”, or drag it to the favorites bar |
 | Save a set of tabs and return to it | Panes ▾ → Save layout…; open it from Settings → Layouts |
 | Choose what opens at startup | Settings… → Startup and navigation → Home, startup, tabs |
@@ -80,6 +81,8 @@ Not sure where something is? **Right-click** a file, a folder, a tab or a column
 | Rename | **F2** |
 | Rename many files | Select them and press **Shift+F2** |
 | Delete to the Recycle Bin, permanently | **Del**, **Shift+Del** |
+| Erase a file so that it cannot be brought back | “Delete ▾ → Erase for good…” |
+| Save a picture, a link or an attachment from a browser or a mail program | drag it onto a pane of Teka |
 | Get a deleted file back | Recycle Bin in the folder tree → right-click → Restore |
 | Undo the last action | **Ctrl+Z** |
 | See what is running and what was done | **Ctrl+Shift+J** |
@@ -111,10 +114,12 @@ Teka reads ZIP, RAR, 7z and TAR itself. ISO and rare formats need the free 7-Zip
 |---|---|
 | View a photo, a PDF, a text | Double-click |
 | View any file in Teka | **Shift+Enter** |
+| Menu of actions on a photo: rotate, copy, open in another program | **Right mouse button** on the photo in the viewer |
+| Cut out a part of a photo | In the viewer press **C**, select the area; **Ctrl+S** saves it as a separate file |
 | Preview next to the list | **F3** |
 | Slideshow | Tools → Slideshow |
 | Change the format or size of photos | Tools → Convert images… |
-| Open Word, PDF or photos in another program | Settings… → Viewer → Photos and documents |
+| Choose who shows a document: Teka or another program | Settings… → Viewer → Photos and documents |
 | Change the author, tags, rating | **F3** → Change properties |
 
 ## Servers, clouds, other computers
@@ -122,7 +127,7 @@ Teka reads ZIP, RAR, 7z and TAR itself. ISO and rare formats need the free 7-Zip
 | I want to | How |
 |---|---|
 | Connect to FTP, SFTP, WebDAV, Nextcloud | **Ctrl+Q** |
-| Google Drive, OneDrive, Dropbox | First the client ID: Settings… → Startup and navigation → Cloud storage. Then **Ctrl+Q** |
+| Google Drive, OneDrive, Dropbox | First the client ID: Settings… → Advanced → Cloud storage. Then **Ctrl+Q** |
 | Saved servers | **Ctrl+Shift+Q** or Servers in the tree |
 | Computers of the home network | Network in the tree, or `\\computer` in the path bar |
 | Network drives | This PC, in the tree and in the pane |
@@ -137,7 +142,7 @@ If a network drive is marked “not connected”, open it: Teka connects it with
 | Mark a file with a color | Right-click → Label |
 | Label files automatically | Tools → Filter library… |
 | Gather files from different folders without copying | Right-click → Collection |
-| Use my own label names and colors | Settings… → File list → Label definitions |
+| Use my own label names and colors | Settings… → File list → Labels |
 
 ## Settings: what is on which page
 
@@ -156,31 +161,31 @@ Open with **Ctrl+,**. The fastest way is the **“Search settings”** field at 
 | | Folder formats | Own sorting, columns and widths for particular folders; what a folder without its own format uses |
 | | File types | Your own program and tooltip for extensions |
 | | Context menu | Which items to show and in what order |
-| | Custom columns | Columns calculated by a formula |
-| | Labels, Label definitions | How labels look; their names and colors |
+| | Labels | How labels look, their names and colors |
 | **Startup and navigation** | Home, startup, tabs | What opens at startup and in a new tab, update check |
 | | Folder tree | Whether the tree follows the active pane; order, visibility and state of its sections |
-| | Folder aliases | Short names: `/work` instead of a long path |
 | | File index for search | Instant search by name: Everything or Teka's own index |
-| | Cloud storage | Client IDs of Google Drive, OneDrive, Dropbox |
 | **File operations** | Copying | What to do when a file already exists, the progress window, several files at once |
 | | Deleting and archives | Ask before deleting, copying or moving; what opens archives |
 | **Viewer** | Photos and documents | What opens in Teka and what in a Windows program |
-| | External decoders | Thumbnails for rare formats |
+| | More thumbnails | A frame of a video, GIMP, Illustrator and others: a check mark is enough if the needed program is there |
 | **Toolbars** | Toolbar buttons | Size, order, which buttons to show |
-| | Custom buttons and scripts | Your own buttons for programs and commands |
 | | Custom toolbars and menus | Your own toolbars at the top, bottom, left |
 | | Keys | All keyboard shortcuts |
-| | Events (Rhai scripts) | Actions that run by themselves |
 | **System** | Windows and background mode | Replacing File Explorer, Win+E, starting with Windows, tray icon, administrator rights |
 | | Reset and backup | Save, move, restore or reset the settings; how often to back them up |
+| **Advanced** | Custom buttons and scripts | Your own buttons for programs and commands |
+| | Events (Rhai scripts) | Actions that run by themselves |
+| | Custom columns | Columns calculated by a formula |
+| | Folder aliases | Short names: `/work` instead of a long path |
+| | Cloud storage | Client IDs of Google Drive, OneDrive, Dropbox |
 | | Other programs and assistants | Commands for scripts, access for AI assistants (MCP) and permission to change files; all off by default |
 
 ## Buttons, menus, scripts
 
 | I want to | How |
 |---|---|
-| My own button for a program | Settings… → Toolbars → Custom buttons and scripts |
+| My own button for a program | Settings… → Advanced → Custom buttons and scripts |
 | Hide or reorder items of File, Edit and other menus | Settings → Customize menu items… |
 | Hide items of the right-click menu | Settings… → File list → Context menu |
 | Change a shortcut | Settings… → Toolbars → Keys |
@@ -205,6 +210,7 @@ The full list with your changes: **Help → Keyboard shortcuts**.
 | What happened | What to do |
 |---|---|
 | A pane shows “Reading…” for a long time | The drive is spinning up or answers slowly. You can keep using Teka |
+| Something works wrongly | **Help → Report a problem**: a short form on GitHub, the versions are already filled in |
 | The window froze or the program closed | **Help → Crash log** shows what happened. The log is not sent anywhere |
 | The window flickers or blinks | Settings… → Interface → Animations and layout → “Compatible window output”, then restart Teka; also a checkbox in the installer |
 | The window closed but Teka is running | Background mode is on: the icon near the clock, right-click → “Exit Teka” |

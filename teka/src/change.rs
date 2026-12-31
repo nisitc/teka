@@ -104,6 +104,11 @@ fn allowed(p: &Path, whole: bool, closed: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether this place belongs to Windows, to programs or to Teka (also for erasing, `erase`).
+pub fn is_closed(p: &Path) -> bool {
+    allowed(p, true, &closed()).is_err()
+}
+
 fn there(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
@@ -264,7 +269,9 @@ mod tests {
         no(json!({"op": "recycle", "paths": [p("SECRET/Teka.JSON")]}));
         // through a junction
         let j = d.join("door");
-        let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&j).arg(d.join("secret")).output().is_ok_and(|o| o.status.success());
+        // a release test has no console of its own: without the flag a black window flashed
+        use std::os::windows::process::CommandExt;
+        let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&j).arg(d.join("secret")).creation_flags(0x0800_0000).output().is_ok_and(|o| o.status.success());
         assert!(ok);
         no(json!({"op": "copy", "paths": [p("a/1.txt")], "to": p("door")}));
         no(json!({"op": "recycle", "paths": [p("door/teka.json")]}));

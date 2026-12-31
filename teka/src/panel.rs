@@ -53,6 +53,7 @@ pub struct Cx<'a> {
     /// List font: size (%) and monospaced.
     pub list_font: u32,
     pub list_mono: bool,
+    pub list_bright: bool,
     /// Power mode (a click does not clear the selection).
     pub power: bool,
     /// Drive buttons above the list; the panes are linked (browsed together).
@@ -94,7 +95,7 @@ pub fn pane_ui(ui: &mut Ui, pi: usize, pane: &mut Pane, cx: &mut Cx) {
         .show(ui, |ui| nav_bar(ui, pi, pane.tab_mut(), cx));
     if cx.drive_buttons {
         egui::Panel::top(Id::unique(("drives", pi)))
-            .frame(Frame::default().fill(head).inner_margin(Margin::symmetric(4, 1)))
+            .frame(Frame::default().fill(head).inner_margin(Margin { left: 4, right: 4, top: 0, bottom: 4 }))
             .show(ui, |ui| drive_bar(ui, pi, pane.tab(), cx));
     }
 
@@ -153,7 +154,7 @@ pub fn pane_ui(ui: &mut Ui, pi: usize, pane: &mut Pane, cx: &mut Cx) {
                 if let Some(e) = &tab.error {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| {
-                        if e == crate::pane::READING {
+                        if e == crate::pane::READING.t() {
                             busy(ui, tab.uid, e);
                         } else {
                             ui.colored_label(crate::theme::pal().error, format!("⚠ {e}"));
@@ -169,7 +170,7 @@ pub fn pane_ui(ui: &mut Ui, pi: usize, pane: &mut Pane, cx: &mut Cx) {
             }
             Loc::Ftp(..) | Loc::Recycle | Loc::Network(_) => {
                 match tab.error.clone() {
-                    Some(e) if e == crate::ftp::LOADING || e == crate::pane::READING => {
+                    Some(e) if e == crate::ftp::LOADING.t() || e == crate::pane::READING.t() => {
                         ui.add_space(24.0);
                         ui.vertical_centered(|ui| busy(ui, tab.uid, &e));
                     }
@@ -192,7 +193,7 @@ pub fn pane_ui(ui: &mut Ui, pi: usize, pane: &mut Pane, cx: &mut Cx) {
                 }
             }
             Loc::Dir(dir) => {
-                if let Some(e) = tab.error.as_deref().filter(|e| *e == crate::ftp::LOADING || *e == crate::pane::READING) {
+                if let Some(e) = tab.error.as_deref().filter(|e| *e == crate::ftp::LOADING.t() || *e == crate::pane::READING.t()) {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| busy(ui, tab.uid, e));
                 } else if let Some(e) = &tab.error {
@@ -223,18 +224,36 @@ pub fn pane_ui(ui: &mut Ui, pi: usize, pane: &mut Pane, cx: &mut Cx) {
 fn drive_bar(ui: &mut Ui, pi: usize, tab: &Tab, cx: &mut Cx) {
     let cur = tab.loc.dir().and_then(|d| d.components().next()).map(|c| c.as_os_str().to_string_lossy().to_uppercase());
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for d in cx.drives {
             let letter = d.root.to_string_lossy().trim_end_matches('\\').to_uppercase();
             let on = cur.as_deref() == Some(letter.as_str());
             let used = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
             let tip = crate::tr!("{} — вільно {} з {}", d.name, crate::model::fmt_size(d.free), crate::model::fmt_size(d.total));
-            let r = ui.add(Button::new(RichText::new(&letter).small()).selected(on).min_size(vec2(30.0, 18.0))).on_hover_text(tip);
-            // a usage bar under the letter
-            if d.total > 0 {
-                let b = egui::Rect::from_min_size(egui::pos2(r.rect.left() + 3.0, r.rect.bottom() - 3.0), vec2((r.rect.width() - 6.0) * used, 2.0));
-                ui.painter().rect_filled(b, 0.0, if used > 0.9 { BAR_RED } else { accent() });
+            let (rect, r) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &letter));
+            if ui.is_rect_visible(rect) {
+                let pl = crate::theme::pal();
+                let (fill, line) = match (on, r.hovered()) {
+                    (true, _) => (pl.selection, accent()),
+                    (_, true) => (pl.button.lerp_to_gamma(pl.text, 0.10), pl.line.lerp_to_gamma(pl.text, 0.25)),
+                    _ => (pl.button, pl.line),
+                };
+                let p = ui.painter();
+                p.rect(rect, 5.0, fill, Stroke::new(1.0_f32, line), StrokeKind::Inside);
+                // the letter in the middle, under it the whole track with the used part
+                let bar = d.total > 0;
+                let mid = rect.center() - vec2(0.0, if bar { 2.5 } else { 0.0 });
+                p.text(mid, egui::Align2::CENTER_CENTER, &letter, egui::FontId::proportional(13.0), pl.text);
+                if bar {
+                    let track = egui::Rect::from_min_max(egui::pos2(rect.left() + 7.0, rect.bottom() - 6.0), egui::pos2(rect.right() - 7.0, rect.bottom() - 3.0));
+                    p.rect_filled(track, 1.5, fill.lerp_to_gamma(pl.text, 0.22));
+                    let mut full = track;
+                    full.set_width((track.width() * used.clamp(0.0, 1.0)).max(3.0));
+                    p.rect_filled(full, 1.5, if used >= 0.88 { BAR_RED } else { accent() });
+                }
             }
+            let r = r.on_hover_text(tip);
             if r.clicked() {
                 cx.actions.push(Action::Navigate(pi, Loc::Dir(d.root.clone())));
             }
@@ -266,14 +285,16 @@ fn nav_bar(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx) {
             cx.actions.push(Action::Home(pi));
         }
         if let (Loc::Search(_, id), Some(si)) = (&tab.loc, &tab.search) {
-            if si.running && ui.add(crate::menuicons::gbutton_c(ui, crate::i18n::t("⏹ Зупинити"), Some(BAR_RED)).frame(false)).clicked() {
+            if si.running && ui.add(crate::menuicons::gbutton_c(ui, k!("⏹ Зупинити"), Some(BAR_RED)).frame(false)).clicked() {
                 cx.actions.push(Action::StopSearch(*id));
             }
         }
         ui.add_space(6.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // buttons of the pane: close, swap, show this folder in the other pane
-            if cx.dual {
+            // in a narrow pane the address goes first: with these buttons it lay over “Home”, and they were not seen either.
+            // The same is in the menu “Panes”
+            if cx.dual && ui.available_width() > 200.0 {
                 ui.spacing_mut().item_spacing.x = 1.0;
                 if pane_btn(ui, "x", crate::i18n::t("Закрити цю панель (лишити одну)")) {
                     cx.actions.push(Action::ClosePane(pi));
@@ -413,7 +434,7 @@ fn path_bar(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx) {
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.spacing_mut().button_padding = egui::vec2(2.0, 1.0);
+                        ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
                         let mut last_left = 0.0_f32;
                         for (name, loc) in &segs {
                             last_left = ui.cursor().left();
@@ -431,7 +452,7 @@ fn path_bar(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx) {
                             }
                             // the arrow — a wider hover area; a submenu of subfolders
                             ui.scope(|ui| {
-                                ui.spacing_mut().button_padding = egui::vec2(2.0, 3.0);
+                                ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
                                 ui.menu_button(RichText::new("›").color(sep), |ui| {
                                     restore_menu_visuals(ui);
                                     crumb_menu(ui, pi, loc, cx)
@@ -618,7 +639,7 @@ fn crumb_menu(ui: &mut Ui, pi: usize, loc: &Loc, cx: &mut Cx) {
         Loc::Dir(p) => {
             let subs = list_subdirs_bg(p, false);
             if subs.as_ref().is_none_or(|s| s.is_empty()) {
-                ui.weak(crate::i18n::t(if subs.is_none() { crate::pane::loading(p) } else { "Немає підтек" }));
+                ui.weak((if subs.is_none() { crate::pane::loading(p) } else { k!("Немає підтек") }).t());
             }
             let subs = subs.unwrap_or_default();
             for (n, sp) in subs {
@@ -640,18 +661,18 @@ pub struct DragTab {
 
 /// The “Tab groups” submenu: open (replace the pane's tabs) / add / delete, save the current ones.
 fn tab_groups_menu(ui: &mut Ui, pi: usize, groups: &[String], a: &mut Vec<Action>) {
-    crate::menuicons::submenu(ui, "Групи вкладок", |ui| {
-        mi(ui, a, "Зберегти вкладки панелі як групу…", "", Action::SaveTabGroup(pi));
+    crate::menuicons::submenu(ui, k!("Групи вкладок"), |ui| {
+        mi(ui, a, k!("Зберегти вкладки панелі як групу…"), "", Action::SaveTabGroup(pi));
         if !groups.is_empty() {
             ui.separator();
         }
         for g in groups {
-            crate::menuicons::submenu(ui, g, |ui| {
-                mi(ui, a, "Відкрити (замість вкладок панелі)", "", Action::OpenTabGroup(pi, g.clone(), true));
-                mi(ui, a, "Додати до вкладок панелі", "", Action::OpenTabGroup(pi, g.clone(), false));
-                mi(ui, a, "Відкрити в іншій панелі", "", Action::OpenTabGroup(1 - pi, g.clone(), true));
+            crate::menuicons::submenu(ui, crate::menuicons::raw(g), |ui| {
+                mi(ui, a, k!("Відкрити (замість вкладок панелі)"), "", Action::OpenTabGroup(pi, g.clone(), true));
+                mi(ui, a, k!("Додати до вкладок панелі"), "", Action::OpenTabGroup(pi, g.clone(), false));
+                mi(ui, a, k!("Відкрити в іншій панелі"), "", Action::OpenTabGroup(1 - pi, g.clone(), true));
                 ui.separator();
-                mi(ui, a, "Видалити групу", "", Action::DeleteTabGroup(g.clone()));
+                mi(ui, a, k!("Видалити групу"), "", Action::DeleteTabGroup(g.clone()));
             });
         }
     });
@@ -675,13 +696,13 @@ fn tab_label(t: &Tab) -> String {
 
 /// A scroll button of the tab strip (“««” / “»”): returns `true` on a short click; holding it ≥ 0.45 s opens the
 /// list of all tabs.
-fn tab_scroll_btn(ui: &mut Ui, icon: &'static str, tip: &str, enabled: bool, pi: usize, pane: &Pane, actions: &mut Vec<Action>) -> bool {
+fn tab_scroll_btn(ui: &mut Ui, icon: &'static str, tip: crate::i18n::TextKey, enabled: bool, pi: usize, pane: &Pane, actions: &mut Vec<Action>) -> bool {
     let ctx = ui.ctx().clone();
     let b = match crate::menuicons::icon(&ctx, icon, crate::menuicons::Tone::Text) {
         Some(t) => egui::Button::image(egui::Image::new(egui::load::SizedTexture::new(t, egui::vec2(14.0, 14.0)))),
         None => egui::Button::new(if icon.ends_with("left") { "«" } else { "»" }),
     };
-    let r = ui.add_enabled(enabled, b.frame(false)).on_hover_text(crate::i18n::t(tip));
+    let r = ui.add_enabled(enabled, b.frame(false)).on_hover_text(tip.t());
     let hid = r.id.with("hold");
     let now = ctx.input(|i| i.time);
     // (when it was pressed, whether this hold has already opened the list)
@@ -703,7 +724,7 @@ fn tab_scroll_btn(ui: &mut Ui, icon: &'static str, tip: &str, enabled: bool, pi:
     egui::Popup::menu(&r).open_memory(open_cmd).show(|ui| {
         ui.set_min_width(190.0);
         for (i, t) in pane.tabs.iter().enumerate() {
-            mi(ui, actions, &crate::app::check(i == pane.active, &tab_label(t)), "", Action::SelectTab(pi, i));
+            mi(ui, actions, crate::app::check(i == pane.active, crate::menuicons::raw(tab_label(t))), "", Action::SelectTab(pi, i));
         }
     });
     click
@@ -729,7 +750,7 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
         let step = (strip_w * 0.7).max(60.0);
         let at_start = target <= 0.5;
         let at_end = target >= max_off - 0.5;
-        if overflow && tab_scroll_btn(ui, "chevrons-left", "Клік — гортати вкладки ліворуч, утримання — список усіх вкладок", !at_start, pi, pane, cx.actions) {
+        if overflow && tab_scroll_btn(ui, "chevrons-left", k!("Клік — гортати вкладки ліворуч, утримання — список усіх вкладок"), !at_start, pi, pane, cx.actions) {
             target = (target - step).max(0.0);
         }
         let mut new_overflow = overflow;
@@ -798,8 +819,8 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
             let closable = cx.tab_close_btn && n > 1 && !t.locked;
             let label = if closable { label + CLOSE_PAD } else { label };
             let col = crate::tools::label_color(t.color);
-            let tint = col.filter(|_| !selected);
-            let r = crate::menuicons::gtab(ui, &label, selected, |s| match tint {
+            let tint = col.filter(|_| !selected).map(crate::theme::readable);
+            let r = crate::menuicons::gtab(ui, crate::menuicons::raw(label.clone()), selected, |s| match tint {
                 Some(c) => RichText::new(s).color(c),
                 None => RichText::new(s),
             })
@@ -867,16 +888,18 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
                     cx.actions.push(Action::SelectTab(pi, i));
                 }
             }
-            // files dropped on a tab are moved to its folder (Ctrl — copied)
+            // files dropped on a tab go to its folder (`DragFiles::moves`: copied or moved)
             if let Loc::Dir(d) = &t.loc {
                 let ctx = ui.ctx().clone();
                 if egui::DragAndDrop::has_payload_of_type::<crate::app::DragFiles>(&ctx) && r.contains_pointer() {
+                    if let Some(pl) = egui::DragAndDrop::payload::<crate::app::DragFiles>(&ctx).filter(|p| !p.paths.contains(d)) {
+                        pl.over(&ctx, d);
+                    }
                     ui.painter().rect_stroke(r.rect, 3.0, Stroke::new(1.5_f32, accent()), egui::StrokeKind::Inside);
                     if ctx.input(|i| i.pointer.any_released()) {
                         if let Some(pl) = egui::DragAndDrop::take_payload::<crate::app::DragFiles>(&ctx) {
-                            let mv = ctx.input(|i| pl.move_on_drop(i.modifiers));
                             if !pl.paths.iter().any(|p| p == d) {
-                                cx.actions.extend(pl.drop_into(d, mv));
+                                cx.actions.extend(pl.drop_into(d, ctx.input(|i| i.modifiers)));
                             }
                         }
                     }
@@ -884,22 +907,22 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
             }
             r.context_menu(|ui| {
                 let a = &mut *cx.actions;
-                mi(ui, a, "Нова вкладка", "Ctrl+T", Action::NewTabDefault(pi));
-                mi(ui, a, "Дублювати вкладку", "", Action::NewTab(pi, t.loc.clone()));
-                mi(ui, a, "Дублювати в іншій панелі", "", Action::NewTab(1 - pi, t.loc.clone()));
+                mi(ui, a, k!("Нова вкладка"), "Ctrl+T", Action::NewTabDefault(pi));
+                mi(ui, a, k!("Дублювати вкладку"), "", Action::NewTab(pi, t.loc.clone()));
+                mi(ui, a, k!("Дублювати в іншій панелі"), "", Action::NewTab(1 - pi, t.loc.clone()));
                 if let Some(par) = t.loc.parent() {
-                    mi(ui, a, "Відкрити батьківську теку у вкладці", "", Action::NewTab(pi, par));
+                    mi(ui, a, k!("Відкрити батьківську теку у вкладці"), "", Action::NewTab(pi, par));
                 }
                 ui.separator();
-                mi(ui, a, &crate::app::check(t.locked, "Закріпити вкладку 🔒"), "", Action::ToggleLockTab(pi, i));
-                mi(ui, a, "Перейменувати вкладку…", "", Action::StartTabLabel(pi, i));
+                mi(ui, a, crate::app::check(t.locked, k!("Закріпити вкладку 🔒")), "", Action::ToggleLockTab(pi, i));
+                mi(ui, a, k!("Перейменувати вкладку…"), "", Action::StartTabLabel(pi, i));
                 if stacks && range.is_some() {
-                    mi(ui, a, "Прибрати зі стосу", "", Action::UnstackTab(pi, i));
-                    mi(ui, a, "Розібрати стос", "", Action::DissolveStack(pi, i));
+                    mi(ui, a, k!("Прибрати зі стосу"), "", Action::UnstackTab(pi, i));
+                    mi(ui, a, k!("Розібрати стос"), "", Action::DissolveStack(pi, i));
                 }
                 // without dragging: which tab (or stack) to put this one with
                 if stacks && n > 1 {
-                    crate::menuicons::submenu(ui, "Додати до стосу", |ui| {
+                    crate::menuicons::submenu(ui, k!("Додати до стосу"), |ui| {
                         let mut seen: Vec<u32> = Vec::new();
                         for (j, o) in pane.tabs.iter().enumerate() {
                             if span.contains(&j) || (o.stack != 0 && seen.contains(&o.stack)) {
@@ -920,10 +943,10 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
                     });
                 }
                 tab_groups_menu(ui, pi, cx.tab_groups, a);
-                crate::menuicons::submenu(ui, "Колір вкладки", |ui| {
+                crate::menuicons::submenu(ui, k!("Колір вкладки"), |ui| {
                     for (k, (n, c)) in crate::tools::labels().iter().enumerate() {
                         let on = t.color == k as u8 + 1;
-                        if ui.button(RichText::new(format!("{} ●  {}", if on { "✓" } else { "  " }, crate::i18n::t(n))).color(*c)).clicked() {
+                        if ui.button(RichText::new(format!("{} ●  {}", if on { "✓" } else { "  " }, crate::i18n::saved(n))).color(crate::theme::readable(*c))).clicked() {
                             a.push(Action::SetTabColor(pi, i, k as u8 + 1));
                             ui.close();
                         }
@@ -936,17 +959,17 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
                 });
                 if n > 1 {
                     ui.separator();
-                    mi(ui, a, "Закрити вкладку", "Ctrl+W", Action::CloseTab(pi, i));
-                    mi(ui, a, "Закрити інші вкладки", "", Action::CloseOthers(pi, i));
+                    mi(ui, a, k!("Закрити вкладку"), "Ctrl+W", Action::CloseTab(pi, i));
+                    mi(ui, a, k!("Закрити інші вкладки"), "", Action::CloseOthers(pi, i));
                     if i > 0 {
-                        mi(ui, a, "Закрити вкладки ліворуч", "", Action::CloseSide(pi, i, true));
+                        mi(ui, a, k!("Закрити вкладки ліворуч"), "", Action::CloseSide(pi, i, true));
                     }
                     if i + 1 < n {
-                        mi(ui, a, "Закрити вкладки праворуч", "", Action::CloseSide(pi, i, false));
+                        mi(ui, a, k!("Закрити вкладки праворуч"), "", Action::CloseSide(pi, i, false));
                     }
                 }
                 ui.separator();
-                mi(ui, a, "Відновити закриту вкладку", "Ctrl+Shift+T", Action::RestoreTab);
+                mi(ui, a, k!("Відновити закриту вкладку"), "Ctrl+Shift+T", Action::RestoreTab);
             });
         }
         tabs_w = ui.min_rect().width();
@@ -991,7 +1014,7 @@ fn tabs_bar(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
             plus_btn(ui, pi, cx.actions);
         }
         // “»” (as on the toolbar): a click scrolls to the right (from the end — back to the start)
-        if overflow && tab_scroll_btn(ui, "chevrons-right", "Клік — гортати вкладки праворуч, утримання — список усіх вкладок", true, pi, pane, cx.actions) {
+        if overflow && tab_scroll_btn(ui, "chevrons-right", k!("Клік — гортати вкладки праворуч, утримання — список усіх вкладок"), true, pi, pane, cx.actions) {
             target = if at_end { 0.0 } else { (target + step).min(new_max) };
         }
         // “««/»” appeared — the strip got narrower: bring the selected tab into view once more
@@ -1013,6 +1036,13 @@ fn plus_btn(ui: &mut Ui, pi: usize, actions: &mut Vec<Action>) -> egui::Rect {
     r.rect
 }
 
+/// The “✕” of a tab; also in the text of the settings that speaks of it.
+pub fn cross(p: &egui::Painter, c: egui::Pos2, col: Color32) {
+    for (a, b) in [((-3.5, -3.5), (3.5, 3.5)), ((-3.5, 3.5), (3.5, -3.5))] {
+        p.line_segment([c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)], Stroke::new(1.3_f32, col));
+    }
+}
+
 /// “✕” at the right edge of a tab (0.46.34); `true` — this click closes the tab.
 fn tab_close(ui: &mut Ui, r: &egui::Response, key: (&str, usize, usize)) -> bool {
     let rect = egui::Rect::from_center_size(egui::pos2(r.rect.right() - 11.0, r.rect.center().y), egui::vec2(16.0, 16.0));
@@ -1022,10 +1052,7 @@ fn tab_close(ui: &mut Ui, r: &egui::Response, key: (&str, usize, usize)) -> bool
         ui.painter().rect_filled(rect, 3.0, pal.dim.gamma_multiply(0.35));
     }
     let col = if x.hovered() { ui.visuals().strong_text_color() } else { pal.dim };
-    let c = rect.center();
-    for (a, b) in [((-3.5, -3.5), (3.5, 3.5)), ((-3.5, 3.5), (3.5, -3.5))] {
-        ui.painter().line_segment([c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)], Stroke::new(1.3_f32, col));
-    }
+    cross(ui.painter(), rect.center(), col);
     x.clicked() || x.middle_clicked()
 }
 
@@ -1046,10 +1073,10 @@ fn stack_row(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
                 for j in range.clone() {
                     let t = &pane.tabs[j];
                     let col = crate::tools::label_color(t.color);
-                    let tint = col.filter(|_| j != pane.active);
+                    let tint = col.filter(|_| j != pane.active).map(crate::theme::readable);
                     let closable = cx.tab_close_btn && !t.locked;
                     let label = if closable { tab_label(t) + CLOSE_PAD } else { tab_label(t) };
-                    let r = crate::menuicons::gtab(ui, &label, j == pane.active, |s| match tint {
+                    let r = crate::menuicons::gtab(ui, crate::menuicons::raw(label.clone()), j == pane.active, |s| match tint {
                         Some(c) => RichText::new(s).color(c),
                         None => RichText::new(s),
                     })
@@ -1092,10 +1119,10 @@ fn stack_row(ui: &mut Ui, pi: usize, pane: &Pane, cx: &mut Cx) {
                     }
                     r.context_menu(|ui| {
                         let a = &mut *cx.actions;
-                        mi(ui, a, "Прибрати зі стосу", "", Action::UnstackTab(pi, j));
-                        mi(ui, a, "Розібрати стос", "", Action::DissolveStack(pi, j));
+                        mi(ui, a, k!("Прибрати зі стосу"), "", Action::UnstackTab(pi, j));
+                        mi(ui, a, k!("Розібрати стос"), "", Action::DissolveStack(pi, j));
                         ui.separator();
-                        mi(ui, a, "Закрити вкладку", "Ctrl+W", Action::CloseTab(pi, j));
+                        mi(ui, a, k!("Закрити вкладку"), "Ctrl+W", Action::CloseTab(pi, j));
                     });
                 }
             });
@@ -1188,19 +1215,19 @@ fn drive_text(k: SortKey, d: &DriveInfo) -> String {
 
 /// The header menu of “This PC”: drive columns, sorting, default width.
 fn drives_menu(ui: &mut Ui, pi: usize, fmt: &FolderFormat, a: &mut Vec<Action>) {
-    ui.add_enabled(false, Button::new(crate::i18n::t("✓  Назва")));
+    crate::menuicons::item(ui, false, None, check(true, k!("Назва")), "");
     for k in [SortKey::Size, SortKey::Type, SortKey::DriveFree, SortKey::DriveUsed, SortKey::FileSys] {
-        mi(ui, a, &check(fmt.cols.contains(&k), k.title()), "", Action::ToggleCol(pi, k));
+        mi(ui, a, check(fmt.cols.contains(&k), crate::menuicons::raw(k.title())), "", Action::ToggleCol(pi, k));
     }
     ui.separator();
-    crate::menuicons::submenu(ui, "Сортувати за", |ui| {
+    crate::menuicons::submenu(ui, k!("Сортувати за"), |ui| {
         for k in [SortKey::Name, SortKey::Size, SortKey::DriveFree, SortKey::DriveUsed, SortKey::FileSys] {
-            mi(ui, a, &check(fmt.sort == k, k.title()), "", Action::Sort(pi, k));
+            mi(ui, a, check(fmt.sort == k, crate::menuicons::raw(k.title())), "", Action::Sort(pi, k));
         }
         ui.separator();
-        mi(ui, a, &check(!fmt.asc, "Зворотний порядок"), "", Action::ReverseSort(pi));
+        mi(ui, a, check(!fmt.asc, k!("Зворотний порядок")), "", Action::ReverseSort(pi));
     });
-    mi(ui, a, "Типова ширина стовпців", "", Action::SetColWidths(pi, Vec::new()));
+    mi(ui, a, k!("Типова ширина стовпців"), "", Action::SetColWidths(pi, Vec::new()));
 }
 
 /// “This PC”: the same table and header as in folders (a click — sorting, a border — width, dragging — order, a
@@ -1355,7 +1382,7 @@ pub fn drives_view(ui: &mut Ui, pi: usize, tab: &mut Tab, cx: &mut Cx) {
                                     let t = if e.hidden() { RichText::new(&e.name).color(crate::theme::pal().hidden) } else { RichText::new(&e.name) };
                                     ui.add(Label::new(t).selectable(false).truncate());
                                 }
-                                SortKey::Size | SortKey::Type => crate::list::cell(ui, *k, &e, cx.sizes, None),
+                                SortKey::Size | SortKey::Type => crate::list::cell(ui, *k, &e, cx.sizes, None, cx.list_bright),
                                 SortKey::DriveUsed if total > 0 => {
                                     if let Some(s) = e.size_val() {
                                         used_bar(ui, s as f32 / total as f32, cx.anim[pi].2, cx.bar_percent);
@@ -1536,7 +1563,7 @@ fn used_bar(ui: &mut Ui, used: f32, anim: f32, pct: bool) {
     if pct && br.width() >= 44.0 {
         // the number has a shadow: readable both over blue/red and over the empty background (in the light theme
         // too)
-        let s = format!("{:.1} %", used.clamp(0.0, 1.0) * 100.0);
+        let s = format!("{} %", crate::i18n::decimal(used.clamp(0.0, 1.0) as f64 * 100.0, 1));
         let font = egui::FontId::proportional(10.5);
         let at = br.right_center() - vec2(4.0, 0.0);
         p.text(at + vec2(1.0, 1.0), egui::Align2::RIGHT_CENTER, &s, font.clone(), Color32::from_black_alpha(170));
@@ -1612,5 +1639,5 @@ fn busy(ui: &mut Ui, uid: u64, text: &str) {
         return;
     }
     ui.add(egui::Spinner::new());
-    ui.weak(crate::i18n::t(text));
+    ui.weak(text);
 }

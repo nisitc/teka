@@ -4,6 +4,11 @@
 use super::*;
 
 /// Whether a key is pressed now (the virtual code VK_*).
+/// The same at this very moment, also while another program has the keyboard (`key_down` knows only what came to our window).
+pub fn key_now(vk: i32) -> bool {
+    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
 pub fn key_down(vk: i32) -> bool {
     unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) as u16 & 0x8000 != 0 }
 }
@@ -106,14 +111,14 @@ pub fn create_shortcut(target: &Path, lnk: &Path) -> Result<(), String> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|_| crate::i18n::t("Не вдалося створити ярлик (COM)").to_string())?;
         let t = wide(target);
-        link.SetPath(PCWSTR(t.as_ptr())).map_err(|e| crate::tr!("Ярлик: {}", e.message()))?;
+        link.SetPath(PCWSTR(t.as_ptr())).map_err(|e| crate::tr!("Ярлик: {}", crate::errtext::com(&e)))?;
         if let Some(d) = target.parent() {
             let dw = wide(d);
             let _ = link.SetWorkingDirectory(PCWSTR(dw.as_ptr()));
         }
         let pf: IPersistFile = link.cast().map_err(|_| crate::i18n::t("Не вдалося зберегти ярлик").to_string())?;
         let l = wide(lnk);
-        pf.Save(PCWSTR(l.as_ptr()), true).map_err(|e| crate::tr!("Не вдалося зберегти ярлик: {}", e.message()))
+        pf.Save(PCWSTR(l.as_ptr()), true).map_err(|e| crate::tr!("Не вдалося зберегти ярлик: {}", crate::errtext::com(&e)))
     }
 }
 
@@ -177,6 +182,31 @@ pub fn read_shortcut(lnk: &Path) -> Option<ShortcutInfo> {
     }
 }
 
+/// `fs::rename` that never replaces: the one of Rust silently destroys a file (or an empty folder) that already has the new
+/// name (until 0.54 F2 did). Changing only the case of the name is allowed. Use it for everything the user renames.
+/// Windows itself refuses, in one step: a check of ours beforehand compared the names by other rules than the disk and left a
+/// moment in which another program could make the file.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    if unsafe { MoveFileExW(long(from).as_ptr(), long(to).as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// A path for functions that take only 260 letters otherwise.
+pub fn long(p: &Path) -> Vec<u16> {
+    let s = p.to_string_lossy();
+    if s.chars().count() < 240 || s.starts_with("\\\\?\\") || !p.is_absolute() {
+        return wide(p);
+    }
+    let s = s.replace('/', "\\");
+    match s.strip_prefix("\\\\") {
+        Some(rest) => wide(Path::new(&format!("\\\\?\\UNC\\{rest}"))),
+        None => wide(Path::new(&format!("\\\\?\\{s}"))),
+    }
+}
+
 pub fn hard_link(existing: &Path, new: &Path) -> Result<(), String> {
     use windows_sys::Win32::Storage::FileSystem::CreateHardLinkW;
     if unsafe { CreateHardLinkW(wide(new).as_ptr(), wide(existing).as_ptr(), null()) } == 0 {
@@ -211,11 +241,12 @@ pub fn junction(target: &Path, link: &Path) -> Result<(), String> {
         .arg(target)
         .creation_flags(0x0800_0000)
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::model::any_err(&e))?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(format!("Junction: {}", decode_ansi(&out.stderr).trim()))
+        // what `mklink` prints is in the language of Windows
+        Err(crate::i18n::t("Не вдалося створити з'єднання тек (junction)").into())
     }
 }
 
@@ -453,6 +484,25 @@ impl Drop for Hasher {
             BCryptDestroyHash(self.h);
             BCryptCloseAlgorithmProvider(self.alg, 0);
         }
+    }
+}
+
+/// The version written into an exe: “0.56.0”.
+pub fn file_version(p: &Path) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let w = wide(p);
+    unsafe {
+        let n = GetFileVersionInfoSizeW(w.as_ptr(), null_mut());
+        let mut b = vec![0u8; n as usize];
+        if n == 0 || GetFileVersionInfoW(w.as_ptr(), 0, n, b.as_mut_ptr() as _) == 0 {
+            return None;
+        }
+        let (mut at, mut len) = (null_mut(), 0);
+        if VerQueryValueW(b.as_ptr() as _, wide("\\").as_ptr(), &mut at, &mut len) == 0 || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        let i = (at as *const VS_FIXEDFILEINFO).read_unaligned();
+        Some(format!("{}.{}.{}", i.dwFileVersionMS >> 16, i.dwFileVersionMS & 0xFFFF, i.dwFileVersionLS >> 16))
     }
 }
 

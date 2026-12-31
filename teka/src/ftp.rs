@@ -231,10 +231,10 @@ pub fn password(site: &Site) -> Option<String> {
 }
 
 /// The text in the pane while the connection is being made.
-pub const LOADING: &str = "Підключення до сервера…";
+pub const LOADING: crate::i18n::TextKey = k!("Підключення до сервера…");
 
 /// A sign-in error — a password is needed.
-pub const NEED_PASSWORD: &str = "Потрібен пароль";
+pub const NEED_PASSWORD: crate::i18n::TextKey = k!("Потрібен пароль");
 
 pub(crate) struct Handle(pub(crate) *mut c_void);
 impl Drop for Handle {
@@ -262,11 +262,12 @@ pub(crate) fn last_error(what: &str) -> String {
             ERROR_INTERNET_TIMEOUT => crate::i18n::t("час очікування вичерпано").to_string(),
             ERROR_INTERNET_CANNOT_CONNECT => crate::i18n::t("не вдалося з'єднатися").to_string(),
             ERROR_INTERNET_LOGIN_FAILURE | ERROR_INTERNET_INCORRECT_PASSWORD | ERROR_INTERNET_INCORRECT_USER_NAME => crate::i18n::t("невірне ім'я або пароль").to_string(),
-            ERROR_INTERNET_EXTENDED_ERROR => detail.clone(),
+            // the words of the server itself, as a quotation
+            ERROR_INTERNET_EXTENDED_ERROR => crate::tr!("сервер відповів: «{}»", detail),
             c => crate::tr!("помилка {c}", c),
         };
         if detail.starts_with("530") || matches!(code, ERROR_INTERNET_LOGIN_FAILURE | ERROR_INTERNET_INCORRECT_PASSWORD) {
-            return NEED_PASSWORD.to_string();
+            return NEED_PASSWORD.t().to_string();
         }
         format!("FTP: {what}: {text}")
     }
@@ -274,7 +275,7 @@ pub(crate) fn last_error(what: &str) -> String {
 
 /// A connection: (session, connection).
 fn connect(site: &Site) -> Result<(Handle, Handle), String> {
-    let Some(pass) = password(site) else { return Err(NEED_PASSWORD.into()) };
+    let Some(pass) = password(site) else { return Err(NEED_PASSWORD.t().into()) };
     unsafe {
         let s = Handle(InternetOpenW(wide("Teka").as_ptr(), INTERNET_OPEN_TYPE_PRECONFIG, std::ptr::null(), std::ptr::null(), 0));
         if s.0.is_null() {
@@ -296,7 +297,7 @@ fn connect(site: &Site) -> Result<(Handle, Handle), String> {
         ));
         if c.0.is_null() {
             let e = last_error(crate::i18n::t("з'єднання"));
-            if e == NEED_PASSWORD {
+            if e == NEED_PASSWORD.t() {
                 if let Some(m) = PASSWORDS.lock().unwrap().as_mut() {
                     m.remove(&site.base);
                 }
@@ -506,12 +507,9 @@ fn get_file(c: &Handle, remote: &str, local: &Path, size: Option<u64>) -> Result
     finish_part(&part, local)
 }
 
-/// “.part” → the real name (replacing an existing file).
+/// “.part” → the real name (an existing file goes into the Recycle Bin).
 pub fn finish_part(part: &Path, local: &Path) -> Result<(), String> {
-    if local.exists() {
-        std::fs::remove_file(local).map_err(|e| crate::tr!("«{}»: {}", local.display(), crate::model::io_err(&e)))?;
-    }
-    std::fs::rename(part, local).map_err(|e| crate::tr!("«{}»: {}", local.display(), crate::model::io_err(&e)))
+    crate::copier::take_place(part, local).map_err(|e| crate::tr!("«{}»: {}", local.display(), crate::model::io_err(&e)))
 }
 
 fn get_tree(c: &Handle, remote: &str, is_dir: bool, local: &Path) -> Result<(), String> {
@@ -563,7 +561,7 @@ fn put_tree(site: &Site, c: &Handle, local: &Path, remote: &str) -> Result<(), S
     unsafe {
         if local.is_dir() {
             FtpCreateDirectoryA(c.0, to_srv(remote).as_ptr()); // may already exist
-            for e in std::fs::read_dir(local).map_err(|e| crate::model::io_err(&e))?.flatten() {
+            for e in crate::model::kids(local)? {
                 let name = e.file_name().to_string_lossy().into_owned();
                 put_tree(site, c, &e.path(), &format!("{}/{}", remote.trim_end_matches('/'), name))?;
             }
@@ -725,7 +723,7 @@ pub fn new_file(dir_url: &Path, name: &str) -> Result<(), String> {
     }
     let tmp = std::env::temp_dir().join(format!("teka-new-{}", std::process::id()));
     let local = tmp.join(name);
-    std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&local, b"")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&local, b"")).map_err(|e| crate::model::io_err(&e))?;
     let r = upload(std::slice::from_ref(&local), dir_url);
     let _ = std::fs::remove_file(&local);
     let _ = std::fs::remove_dir(&tmp);
@@ -884,7 +882,7 @@ mod tests {
             // wrong password
             let (bad, _, _) = parse("ftp://test@127.0.0.1:2121").unwrap();
             remember_password(&bad.base, "wrong", false);
-            assert_eq!(list(&bad, "/").err().as_deref(), Some(NEED_PASSWORD));
+            assert_eq!(list(&bad, "/").err().as_deref(), Some(NEED_PASSWORD.t()));
         }
         std::fs::remove_dir_all(&tmp).unwrap();
     }

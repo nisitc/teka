@@ -133,6 +133,9 @@ pub struct NavPrefs {
     /// Groups of documents (`docview::DOC_GROUPS`, keys) that are opened with the Windows program, not in Teka
     /// (0.44.8).
     pub doc_windows: Vec<String>,
+    /// Groups drawn in the viewer by the preview of another program (Office, PowerToys) when there is one; the rest Teka
+    /// draws itself (0.54).
+    pub doc_handler: Vec<String>,
     /// Extensions always opened in Teka / always with the Windows program (“md; txt”) — they take precedence over
     /// the groups.
     pub ext_teka: String,
@@ -226,6 +229,8 @@ pub struct NavPrefs {
     pub list_font: u32,
     /// A monospaced font in the file list.
     pub list_mono: bool,
+    /// The other columns in the colour of the names, not dimmed.
+    pub list_bright: bool,
     /// Own names and colours of labels (empty — the defaults).
     pub label_defs: Vec<(String, [u8; 3])>,
     /// Viewer: background (0 — dark, 1 — black, 2 — white, 3 — checkerboard), on top of all windows, an overlay with
@@ -233,6 +238,9 @@ pub struct NavPrefs {
     pub viewer_bg: u8,
     pub viewer_top: bool,
     pub viewer_info: bool,
+    /// The window of the viewer keeps its size (in points, as it was left; zeros — never yet) and does not follow the photos.
+    pub viewer_fixed: bool,
+    pub viewer_size: [f32; 2],
     /// The dark look of documents (Word, Excel, PDF), 0.50.1.
     pub doc_dark: bool,
     /// Power mode: clicks and arrows do not clear the selection (Ctrl+click, Space, Insert select).
@@ -301,7 +309,7 @@ pub struct NavPrefs {
 
 impl Default for NavPrefs {
     fn default() -> Self {
-        NavPrefs { home: 0, home_path: String::new(), startup: 0, new_tab: 0, archives_as_folders: true, archive_app: String::new(), confirm_recycle: true, confirm_ops: 0, animations: true, anim_ms: 180, view_docs: true, doc_windows: Vec::new(), ext_teka: String::new(), ext_windows: String::new(), vertical: false, info_tips: true, hover_size: true, checkboxes: false, label_style: 0, ui_scale: 1.0, lang: String::new(), slow_rename: true, tree_follow: true, tree_collapse_pc: true, tree_icon_expand: false, tree_net_servers: false, tree_layout: Vec::new(), list_icon_click: false, pc_expand: false, bar_percent: false, menu_full: false, label_ads: true, copy_conflict: 0, copy_clear_ro: false, copy_unbuffered: true, copy_threads: 0, copy_progress: 0, sizes_local: false, list_font: 100, list_mono: false, label_defs: Vec::new(), viewer_bg: 0, viewer_top: false, viewer_info: false, doc_dark: false, power_select: false, drive_buttons: false, aliases: Vec::new(), hide_patterns: String::new(), background: false, autostart: false, desktop_dbl: false, explorer_except_on: false, explorer_except: Vec::new(), file_types: Vec::new(), tabs_top: false, tab_stacks: false, tab_close_btn: false, tab_plus_near: false, custom_cols: Vec::new(), user_bars: Vec::new(), restore_windows: true, menu_hidden: Vec::new(), menu_order: Default::default(), menu_place: Default::default(), events_on: false, ev_start: String::new(), ev_enter: String::new(), ev_select: String::new(), ev_op: String::new(), ev_tab: String::new(), ev_new: String::new(), ctx_hidden: Vec::new(), ctx_order: Default::default(), ext_decoders: Vec::new(), visits: Default::default(), cloud_gdrive: String::new(), cloud_gdrive_secret: String::new(), cloud_onedrive: String::new(), cloud_dropbox: String::new(), gdi_output: false, remote_api: false, remote_mcp: false, remote_write: false, remote_ask: true, use_everything: true, index_on: false, index_roots: Vec::new(), index_refresh: true, update_check: true, backup_auto: true, backup_keep: 10, backup_days: 1, backup_dir: String::new(), update_skip: String::new(), fmt_carry: true }
+        NavPrefs { home: 0, home_path: String::new(), startup: 0, new_tab: 0, archives_as_folders: true, archive_app: String::new(), confirm_recycle: true, confirm_ops: 0, animations: true, anim_ms: 180, view_docs: true, doc_windows: Vec::new(), doc_handler: ["html", "word", "excel"].map(String::from).to_vec(), ext_teka: String::new(), ext_windows: String::new(), vertical: false, info_tips: true, hover_size: true, checkboxes: false, label_style: 0, ui_scale: 1.0, lang: String::new(), slow_rename: true, tree_follow: true, tree_collapse_pc: true, tree_icon_expand: false, tree_net_servers: false, tree_layout: Vec::new(), list_icon_click: false, pc_expand: false, bar_percent: false, menu_full: false, label_ads: true, copy_conflict: 0, copy_clear_ro: false, copy_unbuffered: true, copy_threads: 0, copy_progress: 0, sizes_local: false, list_font: 100, list_mono: false, list_bright: false, label_defs: Vec::new(), viewer_bg: 0, viewer_top: false, viewer_info: false, viewer_fixed: false, viewer_size: [0.0; 2], doc_dark: false, power_select: false, drive_buttons: false, aliases: Vec::new(), hide_patterns: String::new(), background: false, autostart: false, desktop_dbl: false, explorer_except_on: false, explorer_except: Vec::new(), file_types: Vec::new(), tabs_top: false, tab_stacks: false, tab_close_btn: false, tab_plus_near: false, custom_cols: Vec::new(), user_bars: Vec::new(), restore_windows: true, menu_hidden: Vec::new(), menu_order: Default::default(), menu_place: Default::default(), events_on: false, ev_start: String::new(), ev_enter: String::new(), ev_select: String::new(), ev_op: String::new(), ev_tab: String::new(), ev_new: String::new(), ctx_hidden: Vec::new(), ctx_order: Default::default(), ext_decoders: Vec::new(), visits: Default::default(), cloud_gdrive: String::new(), cloud_gdrive_secret: String::new(), cloud_onedrive: String::new(), cloud_dropbox: String::new(), gdi_output: false, remote_api: false, remote_mcp: false, remote_write: false, remote_ask: true, use_everything: true, index_on: false, index_roots: Vec::new(), index_refresh: true, update_check: true, backup_auto: true, backup_keep: 10, backup_days: 1, backup_dir: String::new(), update_skip: String::new(), fmt_carry: true }
     }
 }
 
@@ -429,16 +437,81 @@ pub fn path() -> PathBuf {
     data_dir().join("teka.json")
 }
 
+/// What could not be read from the settings at the start (names of the values; empty — the whole file); the window tells it.
+pub static LOST: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// Everything that can be read from settings with a fault. One unknown value (a newer Teka, a hand) used to throw away all: tabs,
+/// favorites, collections, buttons (until 0.56.2).
+fn salvage(s: &str) -> (Config, Vec<String>) {
+    use serde_json::Value;
+    let whole = |v: &Value| serde_json::from_value::<Config>(v.clone()).is_ok();
+    let Ok(Value::Object(from)) = serde_json::from_str::<Value>(s) else { return (Config::default(), Vec::new()) };
+    let Ok(mut base) = serde_json::to_value(Config::default()) else { return (Config::default(), Vec::new()) };
+    let mut lost = Vec::new();
+    for (k, v) in from {
+        let was = base.get(&k).cloned();
+        base[&k] = v.clone();
+        if whole(&base) {
+            continue;
+        }
+        match (v, was) {
+            // a group of settings: each of them by itself
+            (Value::Object(m), Some(was @ Value::Object(_))) => {
+                base[&k] = was;
+                for (n, x) in m {
+                    let old = base[&k].get(&n).cloned();
+                    base[&k][&n] = x;
+                    if !whole(&base) {
+                        lost.push(format!("{k}.{n}"));
+                        match old {
+                            Some(o) => base[&k][&n] = o,
+                            None => drop(base[&k].as_object_mut().and_then(|o| o.remove(&n))),
+                        }
+                    }
+                }
+            }
+            // a list: without the items that cannot be read
+            (Value::Array(a), _) => {
+                let mut good = Vec::new();
+                for x in a {
+                    good.push(x);
+                    base[&k] = Value::Array(good.clone());
+                    if !whole(&base) {
+                        good.pop();
+                    }
+                }
+                base[&k] = Value::Array(good);
+                lost.push(k);
+            }
+            (_, was) => {
+                lost.push(k.clone());
+                match was {
+                    Some(o) => base[&k] = o,
+                    None => drop(base.as_object_mut().and_then(|o| o.remove(&k))),
+                }
+            }
+        }
+    }
+    match serde_json::from_value(base) {
+        Ok(c) => (c, lost),
+        Err(_) => (Config::default(), Vec::new()),
+    }
+}
+
 impl Config {
     pub fn load() -> Self {
         let Ok(s) = std::fs::read_to_string(path()) else { return Self::default() };
         match serde_json::from_str(&s) {
             Ok(c) => c,
             Err(_) => {
+                let (mut c, lost) = salvage(&s);
+                // somebody has worked with Teka here: no greeting as at the first start
+                c.welcomed = true;
+                *LOST.lock().unwrap() = Some(lost);
                 // do not lose a damaged file: on exit the default settings would be written in its place
                 let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let _ = std::fs::copy(path(), path().with_file_name(format!("teka-broken-{secs}.json")));
-                Self::default()
+                c
             }
         }
     }
@@ -479,5 +552,31 @@ pub fn flush() {
     let s = PENDING.lock().unwrap().take();
     if let Some(s) = s {
         write_now(s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One value that cannot be read costs only itself; the rest of the settings stays.
+    #[test]
+    fn faulty_settings_are_saved() {
+        let mut c = Config::default();
+        c.welcomed = true;
+        let mut v = serde_json::to_value(&c).unwrap();
+        v["theme"]["kind"] = "Pink".into();
+        v["theme"]["accent"] = serde_json::json!([1, 2, 3]);
+        v["nav"]["lang"] = "pl".into();
+        v["nav"]["ui_scale"] = "large".into();
+        v["favorites"] = serde_json::json!(["C:\\A", 5, "C:\\B"]);
+        let s = v.to_string();
+        assert!(serde_json::from_str::<Config>(&s).is_err());
+        let (c, mut lost) = salvage(&s);
+        lost.sort();
+        assert_eq!(lost, ["favorites", "nav.ui_scale", "theme.kind"]);
+        assert_eq!((c.nav.lang.as_str(), c.theme.accent, c.favorites.len()), ("pl", [1, 2, 3], 2));
+        // not JSON at all
+        assert!(salvage("{\"nav\": {").1.is_empty());
     }
 }

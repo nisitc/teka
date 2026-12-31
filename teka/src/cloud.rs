@@ -4,7 +4,7 @@
 //!
 //! Signing in is OAuth 2.0 with PKCE in the user's browser: Teka opens the service's sign-in page and waits for the
 //! redirect to `http://localhost:53682/` (our own small receiver). The user sets the client IDs in the settings
-//! (“Settings → Startup and navigation → Cloud storage”): for that an application is registered in Google Cloud,
+//! (“Settings → Advanced → Cloud storage”): for that an application is registered in Google Cloud,
 //! Microsoft Entra and Dropbox. Only Google needs a client secret (for “desktop” applications it is not secret). The
 //! refresh token is stored encrypted with DPAPI in `teka-cloud.dat` next to the exe (only for this Windows user);
 //! the access token — only in memory.
@@ -128,7 +128,7 @@ fn client(k: Kind) -> Result<(String, String), String> {
         if mock().is_some() {
             return Ok(("teka-test".into(), String::new()));
         }
-        return Err(crate::tr!("{}: не задано ідентифікатор клієнта — «Налаштування → Запуск і навігація → Хмарні сховища»", k.name()));
+        return Err(crate::tr!("{}: не задано ідентифікатор клієнта — «Налаштування → Додатково → Хмарні сховища»", k.name()));
     }
     Ok((id.trim().to_string(), secret.trim().to_string()))
 }
@@ -289,7 +289,7 @@ impl Resp {
         if b.is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_slice(&b).map_err(|e| crate::tr!("невірна відповідь сервера: {e}", e))
+        serde_json::from_slice(&b).map_err(|e| crate::tr!("невірна відповідь сервера: {e}", crate::model::any_err(&e)))
     }
 
     fn header(&self, name: &str) -> Option<String> {
@@ -395,7 +395,7 @@ pub fn http_download(url: &str, headers: &str, to: &Path, cancel: &std::sync::at
     if r.status != 200 {
         return Ok(r.status);
     }
-    let mut f = std::fs::File::create(to).map_err(|e| crate::tr!("не вдалося створити «{}»: {e}", to.display(), e))?;
+    let mut f = std::fs::File::create(to).map_err(|e| crate::tr!("не вдалося створити «{}»: {e}", to.display(), crate::model::any_err(&e)))?;
     let mut buf = vec![0u8; 1 << 16];
     let mut total = 0u64;
     loop {
@@ -409,11 +409,11 @@ pub fn http_download(url: &str, headers: &str, to: &Path, cancel: &std::sync::at
         if n == 0 {
             break;
         }
-        f.write_all(&buf[..n as usize]).map_err(|e| crate::tr!("запис «{}»: {e}", to.display(), e))?;
+        f.write_all(&buf[..n as usize]).map_err(|e| crate::tr!("запис «{}»: {e}", to.display(), crate::model::any_err(&e)))?;
         total += n as u64;
         progress(total);
     }
-    f.flush().map_err(|e| e.to_string())?;
+    f.flush().map_err(|e| crate::model::io_err(&e))?;
     Ok(r.status)
 }
 
@@ -445,7 +445,7 @@ fn fail(k: Kind, what: &str, r: &Resp) -> String {
                 .map(String::from)
         })
         .unwrap_or_default();
-    format!("{}: {what}: {}{}", k.name(), status_text(r.status), if msg.is_empty() { String::new() } else { format!(" ({msg})") })
+    format!("{}: {what}: {}{}", k.name(), status_text(r.status), if msg.is_empty() { String::new() } else { format!(" ({})", crate::tr!("сервер відповів: «{}»", msg)) })
 }
 
 // ---------------------------------------------------------------- access tokens
@@ -461,7 +461,7 @@ static TOKENS: Mutex<Option<HashMap<String, Tok>>> = Mutex::new(None);
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Encrypt/decrypt with DPAPI (for the current Windows user).
-fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+pub fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
     unsafe {
         let inp = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
@@ -559,7 +559,7 @@ fn token_request(k: Kind, base: &str, body: &str, old_refresh: Option<&str>) -> 
         if old_refresh.is_some() && matches!(r.status, 400 | 401) {
             // the refresh token was revoked or has expired — a new sign-in is needed
             logout(base);
-            return Err(NEED_PASSWORD.into());
+            return Err(NEED_PASSWORD.t().into());
         }
         return Err(fail(k, crate::i18n::t("вхід"), &r));
     }
@@ -583,7 +583,7 @@ fn access(site: &Site) -> Result<String, String> {
             return Ok(t.access.clone());
         }
     }
-    let refresh = cur.map(|t| t.refresh).filter(|r| !r.is_empty()).or_else(|| store_read().remove(&site.base)).ok_or_else(|| NEED_PASSWORD.to_string())?;
+    let refresh = cur.map(|t| t.refresh).filter(|r| !r.is_empty()).or_else(|| store_read().remove(&site.base)).ok_or_else(|| NEED_PASSWORD.t().to_string())?;
     let (id, secret) = client(k)?;
     let mut pairs = vec![("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()), ("client_id", id.as_str())];
     if !secret.is_empty() {
@@ -608,7 +608,7 @@ fn api(site: &Site, method: &str, url: &str, headers: &str, body: Body) -> Resul
                 if let Some(m) = TOKENS.lock().unwrap().as_mut() {
                     m.remove(&site.base);
                 }
-                return Err(NEED_PASSWORD.into());
+                return Err(NEED_PASSWORD.t().into());
             }
             429 | 500 | 502 | 503 | 504 if attempt < 4 => {
                 let wait = r.header("Retry-After").and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(1 << attempt).min(20);
@@ -637,10 +637,10 @@ pub fn login_with(base: &str, open: impl FnOnce(String) + Send + 'static) -> Res
     let (id, secret) = client(k)?;
     let verifier = b64url(&random(48));
     let state = b64url(&random(16));
-    let l4 = TcpListener::bind(("127.0.0.1", PORT)).map_err(|e| crate::tr!("Вхід: порт {PORT} зайнятий іншою програмою ({e})", PORT, e))?;
+    let l4 = TcpListener::bind(("127.0.0.1", PORT)).map_err(|e| crate::tr!("Вхід: порт {PORT} зайнятий іншою програмою ({e})", PORT, crate::model::any_err(&e)))?;
     let l6 = TcpListener::bind(("::1", PORT)).ok();
     for l in std::iter::once(&l4).chain(l6.as_ref()) {
-        l.set_nonblocking(true).map_err(|e| e.to_string())?;
+        l.set_nonblocking(true).map_err(|e| crate::model::any_err(&e))?;
     }
     let redirect = format!("http://localhost:{PORT}/");
     let e = ep(k);
@@ -709,8 +709,9 @@ fn answer(mut s: std::net::TcpStream, state: &str, k: Kind) -> Result<Option<Str
     let p = query_params(q);
     if let Some(err) = p.get("error") {
         reply(&mut s, "200 OK", &crate::tr!("Вхід у {} скасовано", k.name()));
-        let d = p.get("error_description").map(|d| format!(": {d}")).unwrap_or_default();
-        return Err(crate::tr!("{}: вхід скасовано ({err}{d})", k.name(), err, d));
+        // the words of the service, as a quotation
+        let d = crate::tr!("сервер відповів: «{}»", p.get("error_description").unwrap_or(err));
+        return Err(crate::tr!("{}: вхід скасовано ({})", k.name(), d));
     }
     if p.get("state").map(String::as_str) != Some(state) {
         reply(&mut s, "400 Bad Request", crate::i18n::t("Невірна відповідь сервісу"));
@@ -969,7 +970,7 @@ fn db_meta(site: &Site, path: &str) -> Result<Option<Meta>, String> {
     let r = db_rpc(site, "files/get_metadata", json!({ "path": db_path(path) }))?;
     if r.status == 409 {
         let s = db_summary(&r);
-        return if s.contains("not_found") { Ok(None) } else { Err(format!("Dropbox: {}", crate::tr!("«{}»: {}", path, s))) };
+        return if s.contains("not_found") { Ok(None) } else { Err(format!("Dropbox: {}", crate::tr!("«{}»: {}", path, crate::tr!("сервер відповів: «{}»", s)))) };
     }
     if !r.ok() {
         return Err(fail(Kind::Dropbox, &crate::tr!("«{}»", path), &r));
@@ -1027,7 +1028,7 @@ fn db_simple(site: &Site, ep: &str, arg: Value, what: &str, ok_if: &str) -> Resu
         if !ok_if.is_empty() && s.contains(ok_if) {
             return Ok(());
         }
-        return Err(format!("Dropbox: {what}: {s}"));
+        return Err(format!("Dropbox: {what}: {}", crate::tr!("сервер відповів: «{}»", s)));
     }
     Err(fail(Kind::Dropbox, what, &r))
 }
@@ -1371,7 +1372,7 @@ pub fn download(site: &Site, items: &[(String, bool)], dest: &Path) -> Result<Ve
 fn put_tree(site: &Site, k: Kind, local: &Path, remote: &str) -> Result<(), String> {
     if local.is_dir() {
         mkdir(site, remote)?;
-        for e in std::fs::read_dir(local).map_err(|e| crate::model::io_err(&e))?.flatten() {
+        for e in crate::model::kids(local)? {
             let name = e.file_name().to_string_lossy().into_owned();
             put_tree(site, k, &e.path(), &join_path(remote, &name))?;
         }
@@ -1521,7 +1522,7 @@ mod tests {
         for scheme in ["onedrive", "dropbox", "gdrive"] {
             let base = format!("{scheme}://тест");
             let (site, _, _) = crate::ftp::parse(&base).unwrap();
-            assert_eq!(list(&site, "/").err().as_deref(), Some(NEED_PASSWORD), "{scheme}");
+            assert_eq!(list(&site, "/").err().as_deref(), Some(NEED_PASSWORD.t()), "{scheme}");
             // the “browser” is a WinINet request that follows the redirect to the receiver
             login_with(&base, |u| {
                 let _ = send("GET", &u, "", Body::None).map(|r| r.bytes());
@@ -1567,7 +1568,7 @@ mod tests {
             // signing out
             logout(&site.base);
             assert!(!logged_in(&site.base));
-            assert_eq!(list(&site, "/").err().as_deref(), Some(NEED_PASSWORD));
+            assert_eq!(list(&site, "/").err().as_deref(), Some(NEED_PASSWORD.t()));
         }
         set_store(None);
         std::fs::remove_dir_all(&tmp).unwrap();

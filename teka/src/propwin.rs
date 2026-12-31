@@ -145,6 +145,11 @@ pub fn is_blocked(p: &Path) -> bool {
     std::fs::File::open(zone_stream(p)).is_ok()
 }
 
+/// Mark a file as downloaded from the internet.
+pub fn block(p: &Path) -> std::io::Result<()> {
+    std::fs::write(zone_stream(p), "[ZoneTransfer]\r\nZoneId=3\r\n")
+}
+
 pub fn unblock(p: &Path) -> Result<(), String> {
     std::fs::remove_file(zone_stream(p)).map_err(|e| crate::tr!("Не вдалося зняти позначку: {}", crate::model::io_err(&e)))
 }
@@ -339,9 +344,8 @@ impl PropWin {
             ui.end_row();
         };
         let title = crate::tr!("Властивості — {}", self.path.file_name().map_or_else(|| self.path.to_string_lossy().trim_end_matches('\\').to_string(), |n| n.to_string_lossy().into_owned()));
-        egui::Window::new(title).id(egui::Id::unique("prop-win")).collapsible(false).resizable(false).default_pos(ctx.content_rect().center() - vec2(360.0, 270.0)).open(&mut open).show(ctx, |ui| {
-            ui.set_width(720.0);
-            ui.spacing_mut().button_padding = vec2(9.0, 4.0);
+        egui::Window::new(title).id(egui::Id::unique("prop-win")).collapsible(false).resizable(false).default_pos(ctx.content_rect().center() - vec2(360.0, 270.0)).open(&mut open).show(ctx, |ui| { crate::app::wide(ui, 744.0, |ui| crate::app::tall(ui, |ui| {
+            ui.set_width(744.0);
             // buttons with a thin frame: on the window background Teka's ordinary buttons merge with it
             crate::app::dialog_style(ui);
             // the header: thumbnail, name, type and buttons
@@ -359,7 +363,6 @@ impl PropWin {
                     None => ui.button(text),
                 };
                 ui.vertical(|ui| {
-                    ui.add_space(2.0);
                     if self.drive {
                         let name = drive_info.as_ref().map_or_else(|| self.path.to_string_lossy().into_owned(), |d| d.name.clone());
                         ui.add(egui::Label::new(RichText::new(name).size(16.0)).truncate());
@@ -368,7 +371,6 @@ impl PropWin {
                             sub.push(crate::tr!("вільно {} з {}", fmt_size(d.free), fmt_size(d.total)));
                         }
                         ui.label(RichText::new(sub.join(" · ")).color(pl.dim));
-                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if btn(ui, "folder-open", crate::i18n::t("Відкрити")).clicked() {
                                 if let Err(e) = crate::win::open(&self.path) {
@@ -404,7 +406,6 @@ impl PropWin {
                     }
                     sub.extend(dims.clone());
                     ui.label(RichText::new(sub.join(" · ")).color(pl.dim));
-                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if btn(ui, "folder-open", crate::i18n::t("Відкрити")).clicked() {
                             if let Err(e) = crate::win::open(&self.path) {
@@ -427,6 +428,7 @@ impl PropWin {
             });
             ui.add_space(8.0);
             if self.drive {
+                ui.spacing_mut().item_spacing.x = 12.0;
                 ui.columns(2, |c| {
                     let ui = &mut c[0];
                     nat[0] = card(ui, "hard-drive", crate::i18n::t("Місце на диску"), "prop-space", mins[0], &mut |ui| match &drive_info {
@@ -476,6 +478,7 @@ impl PropWin {
                     });
                 });
             } else {
+            ui.spacing_mut().item_spacing.x = 12.0;
             ui.columns(2, |c| {
                 let ui = &mut c[0];
                 nat[0] = card(ui, "info", crate::i18n::t("Загальне"), "prop-general", mins[0], &mut |ui| {
@@ -614,7 +617,7 @@ impl PropWin {
                 });
             });
             }
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button(crate::i18n::t("Властивості Windows…")).clicked() {
                     crate::win::properties(&self.path);
@@ -625,13 +628,13 @@ impl PropWin {
                     }
                 });
             });
-        });
+})) });
         self.first = false;
         if nat != self.card_h {
             self.card_h = nat;
             ctx.request_repaint();
         }
-        if !open || (!*text_focus && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+        if !open || (!*text_focus && crate::app::esc_closes(ctx)) {
             return Some(PropOut::Close);
         }
         out

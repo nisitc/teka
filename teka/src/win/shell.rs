@@ -105,14 +105,25 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
     }
 }
 
-/// A copy for tests (`TEKA_TEST_LAUNCH=<file>`) writes down what it would start: no windows of other programs, no questions
-/// about administrator rights.
+/// A copy for tests only writes down what it would start (into `TEKA_TEST_LAUNCH=<file>`, otherwise into
+/// `%TEMP%\teka-test-launch.txt`): no windows of other programs, no questions about administrator rights. A page to print
+/// was left open in the browser of whoever sat at the PC. `TEKA_TEST_LAUNCH=real` — start it after all;
+/// `TEKA_TEST_LAUNCH_REAL=1` — write it down and start it, except pages (one tab of a browser cannot be closed from
+/// outside), folders (they would open in the Teka of whoever sits there) and what asks for administrator rights.
 #[cfg(debug_assertions)]
-fn recorded(verb: &str, file: &str, params: &str) -> bool {
+pub fn recorded(verb: &str, file: &str, params: &str) -> bool {
     use std::io::Write;
-    let Some(p) = std::env::var_os("TEKA_TEST_LAUNCH").filter(|_| crate::testapi::enabled()) else { return false };
+    if !crate::testapi::enabled() {
+        return false;
+    }
+    let p = std::env::var_os("TEKA_TEST_LAUNCH").map_or_else(|| std::env::temp_dir().join("teka-test-launch.txt"), PathBuf::from);
+    if p.as_os_str() == "real" {
+        return false;
+    }
     let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| writeln!(f, "{verb}|{file}|{params}"));
-    true
+    let low = file.to_lowercase();
+    let page = low.starts_with("http") || low.ends_with(".html") || low.ends_with(".htm") || low.ends_with(".url");
+    std::env::var_os("TEKA_TEST_LAUNCH_REAL").is_none() || page || verb == "runas" || Path::new(file).is_dir()
 }
 
 /// Launch a file/program with a shell verb (“open”, “runas”…). true — succeeded.
@@ -133,7 +144,12 @@ pub fn run_verb_owned(verb: &str, file: &str, params: &str, owner: *mut c_void) 
 /// Open an address in the default browser. `egui`'s `open_url` does nothing in Teka: eframe is built without opening
 /// links (0.46.7). In the background — so that the window does not wait for the browser to start.
 pub fn open_url(url: &str) {
-    let url = url.to_string();
+    // the address may come from a document: nothing that could end it and begin another argument
+    let url: String = url.chars().filter(|c| !c.is_control()).map(|c| match c {
+        '"' => "%22".into(),
+        ' ' => "%20".into(),
+        c => c.to_string(),
+    }).collect();
     std::thread::spawn(move || {
         com_init();
         shell_execute("open", &url, None, None);

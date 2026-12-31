@@ -10,12 +10,14 @@ fn dir_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context) -> Opt
             if matches!(ev.kind, notify::EventKind::Access(_)) {
                 return;
             }
+            // in its own folder erasing renames a file 70 000 times: the window woke up for each (until 0.57.1)
+            let ours = |d: &Path| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with(crate::erase::WIPE));
+            let dirs: Vec<PathBuf> = ev.paths.iter().filter_map(|p| p.parent()).filter(|d| !ours(d)).map(Path::to_path_buf).collect();
+            if dirs.is_empty() {
+                return;
+            }
             if let Ok(mut s) = changed.lock() {
-                for p in ev.paths {
-                    if let Some(par) = p.parent() {
-                        s.insert(par.to_path_buf());
-                    }
-                }
+                s.extend(dirs);
             }
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -76,6 +78,17 @@ fn net_watcher(changed: Arc<Mutex<HashSet<PathBuf>>>, ctx: egui::Context, again:
     tx
 }
 
+/// The settings could not be read, or not all of them: say it, and where the copies are.
+fn broken_settings() -> Option<Dialog> {
+    let lost = crate::config::LOST.lock().unwrap().take()?;
+    let text = if lost.is_empty() {
+        crate::i18n::t("Файл налаштувань пошкоджено, прочитати його не вдалося. Його збережено поруч як teka-broken-….json. Повернути налаштування можна з резервної копії.").to_string()
+    } else {
+        crate::tr!("Не всі налаштування вдалося прочитати, ці стали типовими: {}. Старий файл збережено поруч як teka-broken-….json.", lost.join(", "))
+    };
+    Some(Dialog::Confirm { title: crate::i18n::t("Налаштування").into(), text, danger: false, then: ConfirmThen::Backups })
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config, startup: Vec<String>) -> Self {
         crate::trace::step("App::new: window and OpenGL ready");
@@ -85,6 +98,7 @@ impl App {
         // opening a second one
         let inbox: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(startup));
         crate::system::start_server(cc.egui_ctx.clone(), inbox.clone());
+        crate::virtdrop::install();
         #[cfg(debug_assertions)]
         crate::testapi::install(&cc.egui_ctx);
         win::set_drives_waker(cc.egui_ctx.clone());
@@ -99,6 +113,7 @@ impl App {
         crate::i18n::set(&cfg.nav.lang);
         crate::langfiles::start(cc.egui_ctx.clone());
         crate::preview::set_dark(cfg.nav.doc_dark);
+        crate::docview::set_by_others(&cfg.nav.doc_handler);
         crate::evalcol::set_cols(&cfg.nav.custom_cols);
         crate::findex::apply_prefs(cfg.nav.index_on, &cfg.nav.index_roots, cfg.nav.index_refresh);
         crate::settings::set_backup_dir(&cfg.nav.backup_dir);
@@ -111,7 +126,10 @@ impl App {
         // updating: clean up what is left of the previous update, check for a new version in the background
         crate::trace::step("preferences");
         crate::update::cleanup();
-        std::thread::spawn(|| crate::archive::clean_temp(false));
+        std::thread::spawn(|| {
+            crate::archive::clean_temp(false);
+            crate::erase::clean();
+        });
         crate::update::set_waker(cc.egui_ctx.clone());
         if cfg.nav.update_check {
             crate::update::check();
@@ -119,6 +137,7 @@ impl App {
         // after an update or moving the exe, the Explorer replacement commands must lead here
         crate::trace::step("update clean-up");
         crate::system::refresh_explorer_commands();
+        std::thread::spawn(crate::install::tidy);
         crate::trace::step("explorer commands");
         let hotkey = if cfg.hotkey { crate::system::Hotkey::start(cc.egui_ctx.clone()).ok() } else { None };
         crate::system::remember_main();
@@ -177,9 +196,14 @@ impl App {
             drives: win::drives(),
             tree: Tree::default(),
             actions: Vec::new(),
-            dialog: None,
+            dialog: broken_settings(),
             dialog_err: None,
-            status: None,
+            holders: None,
+            extract_wait: None,
+            receiving: Vec::new(),
+            // automatic backups stop when their password cannot be read: this must not go unnoticed
+            status: crate::seal::kept().err().map(|e| (e, Instant::now())),
+            said: Vec::new(),
             jobs: Jobs::new(cc.egui_ctx.clone()),
             labels: cfg.labels.clone(),
             status_marks: cfg.status_marks.clone(),
@@ -312,6 +336,8 @@ impl App {
             next_win: if cfg.nav.restore_windows { cfg.extra_windows.len() as u32 } else { 0 },
             close_cur: false,
             ui_win: 0,
+            undoing: None,
+            tell: None,
         }
     }
 
@@ -324,6 +350,7 @@ impl App {
         crate::tools::set_labels(&cfg.nav.label_defs);
         crate::i18n::set(&cfg.nav.lang);
         crate::preview::set_dark(cfg.nav.doc_dark);
+        crate::docview::set_by_others(&cfg.nav.doc_handler);
         crate::evalcol::set_cols(&cfg.nav.custom_cols);
         crate::findex::apply_prefs(cfg.nav.index_on, &cfg.nav.index_roots, cfg.nav.index_refresh);
         crate::settings::set_backup_dir(&cfg.nav.backup_dir);
@@ -384,6 +411,7 @@ impl App {
         self.nav = cfg.nav;
         for v in &mut self.imgviews {
             v.set_prefs(bg.viewer_bg, bg.viewer_top, bg.viewer_info);
+            v.set_fixed(bg.viewer_fixed);
         }
         if let Err(e) = self.apply_background(ctx, bg.background, bg.autostart, bg.desktop_dbl, Some(prev_auto)) {
             self.status(e);

@@ -27,7 +27,7 @@ impl App {
             ui.set_width(560.0);
             if fresh {
                 ui.add(Label::new(t("Запис про збій збережено лише на цьому комп'ютері. Щоб допомогти виправити помилку, натисніть «Повідомити на GitHub»: відкриється нове повідомлення з уже вписаним звітом — перегляньте, чи немає в ньому нічого особистого, і надішліть.")).wrap());
-                ui.add_space(6.0);
+                ui.add_space(4.0);
             }
             if entries.is_empty() {
                 ui.label(RichText::new(t("Збоїв не було.")).color(dim()));
@@ -44,7 +44,7 @@ impl App {
                                     let b = egui::Button::new(t("Повідомити на GitHub"));
                                     if ui.add(b).on_hover_text(t("Відкриває нове повідомлення про помилку на GitHub з цим записом — перегляньте його й натисніть «Create». Потрібен вхід у GitHub. Запис також скопійовано (Ctrl+V).")).clicked() {
                                         ctx.copy_text(e.clone());
-                                        crate::win::open_url(&crate::crashlog::issue_url(e));
+                                        crate::win::open_url(&crate::crashlog::issue_url(Some(e)));
                                         self.status(t("Відкрито сторінку нового повідомлення на GitHub"));
                                     }
                                 });
@@ -63,18 +63,27 @@ impl App {
                                 });
                             }
                         });
-                        ui.add_space(4.0);
                     }
                 });
             }
-            ui.add_space(6.0);
+            // most problems leave no entry here: something is drawn or works wrongly
+            if !fresh {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(t("Щось інше працює не так?"));
+                    if crate::menuicons::gbtn(ui, k!("⚑ Повідомити про проблему")).on_hover_text(t("Відкриває коротку форму на GitHub. Версії «Теки» і Windows уже вписано, вам лишається розповісти, що сталося. Потрібен вхід у GitHub.")).clicked() {
+                        self.actions.push(Action::ReportProblem);
+                    }
+                });
+            }
+            ui.add_space(4.0);
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if !entries.is_empty() && ui.button(t("Копіювати весь журнал")).clicked() {
                     ctx.copy_text(text.clone());
                     self.status(t("Звіт скопійовано"));
                 }
                 if ui.button(t("Відкрити теку журналу")).clicked() {
-                    let _ = std::process::Command::new("explorer").arg(crate::config::data_dir()).spawn();
+                    crate::win::run_verb("open", &crate::config::data_dir().to_string_lossy(), "", None);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(t("Закрити")).clicked() {
@@ -145,7 +154,7 @@ impl App {
                     let size = if r.size > 0 { format!(" · {}", crate::model::fmt_size(r.size)) } else { String::new() };
                     ui.label(RichText::new(crate::tr!("У вас версія {cur}{size}", cur, size)).color(dim()));
                     if !r.notes.trim().is_empty() {
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
                         egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                             ui.add(Label::new(plain_notes(&r.notes)).wrap());
                         });
@@ -184,7 +193,7 @@ impl App {
                     ui.label(RichText::new(crate::i18n::t("Якщо Windows питає дозволу на зміни — підтвердіть; після цього «Тека» перезапуститься сама.")).small().color(dim()));
                 }
                 State::Failed(e) => {
-                    crate::menuicons::glabel(ui, &format!("⚠ {e}"), Some(crate::theme::pal().status), |t| RichText::new(t));
+                    crate::menuicons::glabel(ui, crate::menuicons::raw(format!("⚠ {e}")), Some(crate::theme::pal().status), |t| RichText::new(t));
                     match dialog_buttons(ui, Some((crate::i18n::t("Спробувати ще"), true)), crate::i18n::t("Закрити"), |_| {}) {
                         Some(true) => crate::update::check(),
                         Some(false) => close = true,

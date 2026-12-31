@@ -16,8 +16,9 @@ impl App {
             }
             Action::ShowDialog(d) => self.dialog = Some(d),
             Action::Exit => {
-                crate::background::request_quit(); // in background mode “Exit” really closes Teka
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                if !self.asks_before_quit() {
+                    self.quit(ctx);
+                }
             }
             Action::PrintList => {
                 let t = self.tab(p);
@@ -81,6 +82,8 @@ impl App {
                 let fmt = search_format(self.formats.default.clone());
                 let mut tab = Tab::new(Loc::Search(Box::new(spec), id), fmt);
                 tab.fmt_pending = false;
+                // going to a folder from here: the format of that tab, not the columns of a search
+                tab.sticky = self.tab(p).sticky.clone();
                 let pane = &mut self.panes[p];
                 pane.tabs.push(tab);
                 pane.active = pane.tabs.len() - 1;
@@ -170,7 +173,7 @@ impl App {
                 let dir = self.cur_dir(p);
                 if let Some(path) = win::save_file_dialog(crate::i18n::t("Експорт списку"), &name, dir.as_deref(), &[(crate::i18n::t("CSV для Excel (*.csv)"), "*.csv")], "csv") {
                     match crate::tools::write_csv(&path, &rows) {
-                        Ok(()) => self.status(crate::tr!("Список збережено: {} рядків", rows.len() - 1)),
+                        Ok(()) => self.status(crate::tr!("Список збережено: {}", plural(rows.len() - 1, crate::i18n::t("рядок"), crate::i18n::t("рядки"), crate::i18n::t("рядків")))),
                         Err(e) => self.status(crate::tr!("Не вдалося зберегти: {e}", e)),
                     }
                 }
@@ -180,6 +183,10 @@ impl App {
                 let rows = crate::tools::export_rows(&t.view_paths().collect::<Vec<_>>());
                 ctx.copy_text(crate::tools::to_tsv(&rows));
                 self.status(crate::tr!("Скопійовано рядків: {} — можна вставити в Excel", rows.len() - 1));
+            }
+            Action::ReportProblem => {
+                crate::win::open_url(&crate::crashlog::issue_url(None));
+                self.status(crate::i18n::t("Відкрито сторінку нового повідомлення на GitHub"));
             }
             Action::ShowCrashLog => {
                 self.crash_report = Some((crate::crashlog::read_all(), false));
@@ -237,6 +244,10 @@ impl App {
                     self.status(e);
                 }
             }
+            Action::RunCustom(i) if self.custom.get(i).is_some_and(|c| c.program.trim().is_empty()) => {
+                let l = self.custom[i].label.clone();
+                self.status(crate::tr!("Кнопці «{}» не вказано, що запускати: Налаштування → Додатково → Власні кнопки й сценарії", l));
+            }
             Action::RunCustom(i) => {
                 if let Some(c) = self.custom.get(i).cloned().filter(|c| crate::rhaiscript::is_rhai(&c.program)) {
                     self.run_rhai(&c.label, &c.program);
@@ -260,11 +271,11 @@ impl App {
             Action::ViewImage(i, path) => {
                 // a photo — among the photos of the folder; a document or text — among everything the viewer can
                 // show
-                let img = crate::imaging::is_image(&path);
+                let img = crate::imaging::is_photo(&path);
                 let mut files: Vec<PathBuf> = self
                     .tab(i)
                     .view_paths()
-                    .filter(|e| !e.is_dir && if img { crate::imaging::is_image(&e.path) } else { crate::docview::viewable(&e.path) })
+                    .filter(|e| !e.is_dir && if img { crate::imaging::is_photo(&e.path) } else { crate::docview::viewable(&e.path) })
                     .map(|e| e.path.clone())
                     .collect();
                 // any other file (a binary one — in hex) is shown alone
@@ -278,12 +289,14 @@ impl App {
                         let mut v = crate::imgview::ImgView::new(ctx, files, &path);
                         v.set_prefs(self.nav.viewer_bg, self.nav.viewer_top, self.nav.viewer_info);
                         v.monitor = self.viewer_monitor;
+                        v.set_fixed(self.nav.viewer_fixed);
+                        v.size = self.nav.viewer_size;
                         self.imgviews.push(v);
                     }
                 }
             }
             Action::StartConvert => {
-                let files: Vec<PathBuf> = self.sel().into_iter().filter(|f| crate::imaging::is_image(f) && f.exists()).collect();
+                let files: Vec<PathBuf> = self.sel().into_iter().filter(|f| crate::imaging::is_photo(f) && f.exists()).collect();
                 if files.is_empty() {
                     self.status(crate::i18n::t("Виберіть зображення (на диску, не в архіві)"));
                 } else {
@@ -362,10 +375,13 @@ impl App {
             Action::ChooseDefault(path) => win::choose_default_app(path),
             Action::Slideshow => {
                 let t = self.tab(p);
-                let imgs: Vec<PathBuf> = t.view_paths().filter(|e| !e.is_dir && crate::imaging::is_image(&e.path)).map(|e| e.path.clone()).collect();
+                let imgs: Vec<PathBuf> = t.view_paths().filter(|e| !e.is_dir && crate::imaging::is_photo(&e.path)).map(|e| e.path.clone()).collect();
                 let start = t.cursor.clone().filter(|c| imgs.contains(c)).or_else(|| imgs.first().cloned());
                 match start {
-                    Some(s) => self.apply(Action::ViewImage(p, s), ctx),
+                    Some(s) => {
+                        self.apply(Action::ViewImage(p, s.clone()), ctx);
+                        self.imgviews.iter_mut().filter(|v| v.shows(&s)).for_each(|v| v.start_slideshow());
+                    }
                     None => self.status(crate::i18n::t("У цій теці немає зображень")),
                 }
             }

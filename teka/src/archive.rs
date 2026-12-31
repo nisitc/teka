@@ -53,7 +53,9 @@ pub fn archivers() -> Vec<(&'static str, PathBuf)> {
         .iter()
         .filter_map(|(name, dir, exe)| {
             let c = crate::system::app_path(exe).into_iter().chain(dirs.iter().map(|d| d.join(dir).join(exe))).chain(alias.iter().map(|a| a.join(exe)));
-            c.into_iter().find(|p| std::fs::symlink_metadata(p).is_ok()).map(|p| (*name, p))
+            // NanaZip puts the names of 7-Zip there too (7zFM.exe): that is not 7-Zip
+            let c = c.filter(|p| *name != "7-Zip" || !alias.as_ref().is_some_and(|a| p.starts_with(a)));
+            { c }.find(|p| std::fs::symlink_metadata(p).is_ok()).map(|p| (*name, p))
         })
         .collect()
 }
@@ -67,13 +69,13 @@ pub fn seven_available() -> bool {
     seven::exe().is_some()
 }
 
-fn io(e: impl std::fmt::Display) -> String {
-    e.to_string()
+fn io(e: impl std::error::Error + 'static) -> String {
+    crate::model::any_err(&e)
 }
 
 fn open(zip: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(zip).map_err(|e| crate::model::io_err(&e))?;
-    zip::ZipArchive::new(f).map_err(|e| crate::tr!("Не вдалося прочитати архів: {e}", e))
+    zip::ZipArchive::new(f).map_err(|e| crate::tr!("Не вдалося прочитати архів: {e}", crate::model::any_err(&e)))
 }
 
 fn to_time(d: Option<zip::DateTime>) -> Option<SystemTime> {
@@ -98,25 +100,34 @@ pub fn temp_dir(kind: &str) -> PathBuf {
     std::env::temp_dir().join(kind).join(std::process::id().to_string())
 }
 
+/// Whether this lies in a temporary folder of this Teka, whatever its kind.
+pub fn is_temp(p: &Path) -> bool {
+    p.strip_prefix(std::env::temp_dir()).is_ok_and(|r| r.components().nth(1).is_some_and(|c| c.as_os_str() == std::process::id().to_string().as_str()))
+}
+
+/// Whether a process with this number exists.
+pub fn is_running(pid: u32) -> bool {
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !h.is_null() {
+            windows_sys::Win32::Foundation::CloseHandle(h);
+        }
+        !h.is_null()
+    }
+}
+
 /// Remove the temporary copies (0.46.2): on exit — our own (`own`), at start-up — those left by processes that no
 /// longer exist. A file open in a program is not deleted — the next start removes it.
 pub fn clean_temp(own: bool) {
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    for kind in ["teka-arc", "teka-view"] {
+    for kind in ["teka-arc", "teka-view", crate::virtdrop::TEMP] {
         let base = std::env::temp_dir().join(kind);
         if own {
             let _ = std::fs::remove_dir_all(temp_dir(kind));
             continue;
         }
         for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
-            let alive = e.file_name().to_string_lossy().parse::<u32>().is_ok_and(|pid| unsafe {
-                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                let live = !h.is_null();
-                if live {
-                    windows_sys::Win32::Foundation::CloseHandle(h);
-                }
-                live
-            });
+            let alive = e.file_name().to_string_lossy().parse::<u32>().is_ok_and(is_running);
             if !alive {
                 let p = e.path();
                 let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
@@ -289,8 +300,8 @@ fn read_fresh(arc: &Path, inner: &str) -> Result<Vec<u8>, String> {
             return Ok(b);
         }
         let mut a = open(arc)?;
-        let mut f = a.by_name(inner).map_err(|e| crate::tr!("«{}»: {}", inner, e))?;
-        let mut v = Vec::with_capacity(f.size() as usize);
+        let mut f = a.by_name(inner).map_err(|e| crate::tr!("«{}»: {}", inner, crate::model::any_err(&e)))?;
+        let mut v = Vec::with_capacity(f.size().min(64 << 20) as usize);
         f.read_to_end(&mut v).map_err(io)?;
         Ok(v)
     } else if seven::exe().is_some() {
@@ -497,6 +508,28 @@ fn children(all: &[crate::rarlist::Row], arc: &Path, inner: &str) -> Vec<Entry> 
 /// Extract the selected items (inner paths; an empty list — the whole archive) into `dest`. The structure is kept
 /// relative to the folder where they were selected.
 pub fn extract(arc: &Path, selected: &[String], dest: &Path) -> Result<Option<Undo>, String> {
+    extract_to(arc, selected, dest).map(|u| u.map(|u| u.out_of(arc)))
+}
+
+fn extract_to(arc: &Path, selected: &[String], dest: &Path) -> Result<Option<Undo>, String> {
+    let last = |s: &str| s.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
+    let tops: std::collections::HashSet<String> =
+        if selected.is_empty() { items(arc)?.iter().map(|i| i.0.split('/').next().unwrap_or_default().to_string()).collect() } else { selected.iter().map(|s| last(s)).collect() };
+    if !tops.iter().any(|n| !n.is_empty() && dest.join(n).exists()) {
+        return extract_new(arc, selected, dest);
+    }
+    // something stands there already: first beside it, then in its place, so that the old files get into the Recycle Bin
+    // (until 0.56.2 they were written over)
+    let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let stage = dest.join(format!(".teka-new-{ms}"));
+    std::fs::create_dir_all(&stage).map_err(|e| crate::model::io_err(&e))?;
+    let r = extract_new(arc, selected, &stage).and_then(|_| crate::copier::settle(&stage, dest));
+    let _ = std::fs::remove_dir_all(&stage);
+    r
+}
+
+/// `extract` into a place where nothing is replaced.
+fn extract_new(arc: &Path, selected: &[String], dest: &Path) -> Result<Option<Undo>, String> {
     if is_zip(arc) {
         zip_extract(arc, selected, dest)
     } else if seven::exe().is_some() {
@@ -687,7 +720,7 @@ pub fn create(files: &[PathBuf], out: &Path) -> Result<Option<Undo>, String> {
         let _ = std::fs::remove_file(out);
         return Err(e);
     }
-    Ok(Some(Undo::Recycle(vec![out.to_path_buf()])))
+    Ok(Undo::made(vec![out.to_path_buf()], files))
 }
 
 /// Files that are compressed already: they are put into a ZIP as they are — a second compression took seconds and gave
@@ -725,7 +758,7 @@ fn zip_create(files: &[PathBuf], out: &Path) -> Result<(), String> {
             }
             let rel = p.strip_prefix(base).map_err(io)?.to_string_lossy().replace('\\', "/");
             if p.is_dir() {
-                let mut kids: Vec<PathBuf> = std::fs::read_dir(&p).map_err(|e| crate::model::io_err(&e))?.flatten().map(|e| e.path()).collect();
+                let mut kids: Vec<PathBuf> = crate::model::kids(&p)?.into_iter().map(|e| e.path()).collect();
                 kids.sort();
                 items.push((p, format!("{rel}/"), true, false));
                 stack.extend(kids.into_iter().rev());
@@ -764,7 +797,7 @@ fn zip_create(files: &[PathBuf], out: &Path) -> Result<(), String> {
                     l.next - 1
                 };
                 let (p, name, ..) = &items[small[k]];
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| zip_in_memory(p, name, one_reader.as_ref()))).unwrap_or_else(|_| Err(io(p.display())));
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| zip_in_memory(p, name, one_reader.as_ref()))).unwrap_or_else(|_| Err(p.display().to_string()));
                 line.lock().unwrap().ready.insert(k, r);
                 turn.notify_all();
             });
@@ -881,7 +914,21 @@ mod seven {
         } else if msg.iter().any(|m| m.contains("password") || m.contains("Wrong password")) {
             crate::i18n::t("Архів захищено паролем — відкрийте його в 7-Zip").into()
         } else {
-            format!("7z: {}", msg.join("; "))
+            // the words of 7-Zip are English
+            let all = msg.join(" ").to_lowercase();
+            let has = |w: &[&str]| w.iter().any(|w| all.contains(w));
+            let s = if has(&["not enough space", "no space"]) {
+                crate::errtext::os(112)
+            } else if has(&["data error", "crc failed", "unexpected end", "headers error", "as archive", "is not archive"]) {
+                crate::i18n::t("Архів пошкоджено").into()
+            } else if has(&["access is denied"]) {
+                crate::errtext::os(5)
+            } else if has(&["being used", "output file", "create"]) {
+                crate::i18n::t("Не вдалося записати розпаковані файли").into()
+            } else {
+                crate::tr!("7z.exe завершився з кодом {}", out.status.code().unwrap_or(-1))
+            };
+            format!("7z: {s}")
         })
     }
 
@@ -1098,7 +1145,7 @@ mod seven {
             let _ = std::fs::remove_file(out);
             return Err(e);
         }
-        Ok(Some(Undo::Recycle(vec![out.to_path_buf()])))
+        Ok(Undo::made(vec![out.to_path_buf()], files))
     }
 }
 
@@ -1108,6 +1155,7 @@ mod tests {
 
     #[test]
     fn create_list_extract() {
+        let _g = crate::copier::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("teka-zip-{}", std::process::id()));
         let src = base.join("src");
         std::fs::create_dir_all(src.join("Тека").join("глибше")).unwrap();
@@ -1148,6 +1196,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_rars() {
+        let _g = crate::copier::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(list) = std::env::var("TEKA_RARS") else { return };
         let start = std::time::Instant::now();
         let (mut n, mut solid, mut read, mut bad, mut lib_no) = (0, 0, 0, 0, 0);
@@ -1231,6 +1280,7 @@ mod tests {
     /// Photos of a solid archive from several threads at once, and a selection longer than a command line.
     #[test]
     fn solid_in_one_pass() {
+        let _g = crate::copier::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if !seven_available() {
             return;
         }
@@ -1278,6 +1328,7 @@ mod tests {
     /// Many files of different kinds: order, content, times, a file bigger than `IN_MEMORY`, names equal for Windows.
     #[test]
     fn zip_in_threads() {
+        let _g = crate::copier::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("teka-zipt-{}", std::process::id()));
         let src = base.join("src");
         std::fs::create_dir_all(src.join("sub").join("порожня")).unwrap();
@@ -1325,6 +1376,7 @@ mod tests {
 
     #[test]
     fn seven_parse_and_roundtrip() {
+        let _g = crate::copier::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let out = r"7-Zip
 
 --

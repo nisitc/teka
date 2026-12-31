@@ -587,8 +587,6 @@ uk: теку
 es: carpeta
 uk:   ·  пошук завершено, переглянуто {}
 es:   ·  búsqueda terminada, {} revisados
-uk: ✓  Назва
-es: ✓  Nombre
 uk: Типова ширина стовпців
 es: Anchos de columna predeterminados
 uk: Заповнено {pct}%  ·  вільно {} з {}
@@ -603,10 +601,8 @@ uk: Ще немає власних стовпців
 es: Aún no hay columnas propias
 uk: Налаштувати власні стовпці…
 es: Personalizar columnas propias…
-uk: ●  Вручну (перетягуванням)
-es: ●  Manual (arrastrar y soltar)
-uk:     Вручну (перетягуванням)
-es:     Manual (arrastrar y soltar)
+uk: Вручну (перетягуванням)
+es: Manual (arrastrar y soltar)
 uk: Порядок файлів задається перетягуванням у списку й запам'ятовується для теки
 es: El orden de los archivos se fija arrastrando en la lista y se recuerda para la carpeta
 uk: Без групування
@@ -615,10 +611,6 @@ uk: Назва
 es: Nombre
 uk: Перша літера
 es: Primera letra
-uk:     Розгорнути всі групи
-es:     Expandir todos los grupos
-uk:     Згорнути всі групи
-es:     Contraer todos los grupos
 uk: елементів: {n}
 es: elementos: {n}
 uk: виділено: {n}
@@ -1009,8 +1001,6 @@ uk: Спершу вкажіть ідентифікатор клієнта.
 es: Introduzca primero el ID de cliente.
 uk:    Підключитися   
 es:    Conectar
-uk: Пароль передається відкрито лише в режимі HTTP.
-es: La contraseña se envía en texto plano solo en modo HTTP.
 uk: Тека «/remote.php/dav/files/ім'я» і HTTPS (для облікового запису з двофакторним входом — пароль застосунку)
 es: Carpeta «/remote.php/dav/files/nombre» y HTTPS (para una cuenta con verificación en dos pasos use una contraseña de aplicación)
 uk: Сервер:
@@ -1085,7 +1075,7 @@ uk: лише читання
 es: solo lectura
 uk: системні
 es: sistema
-uk: архівний
+uk: архівні
 es: archivo
 uk: Зняти виділення з тих, що підходять
 es: Deseleccionar los coincidentes
@@ -1195,8 +1185,6 @@ uk: Виберіть файли для перейменування
 es: Seleccione archivos para cambiar el nombre
 uk: Скасовую: {t}
 es: Deshaciendo: {t}
-uk: Немає операції, яку можна скасувати (видалене відновлюється з Кошика)
-es: Nada que deshacer (los elementos eliminados se restauran desde la Papelera)
 uk: Виберіть файли або теки
 es: Seleccione archivos o carpetas
 uk: Посилання ({}) у «{}»
@@ -1227,8 +1215,8 @@ uk: Відкрийте теку призначення в іншій панел�
 es: Abra la carpeta de destino en el otro panel
 uk: Невірна адреса: ftp://, sftp://, dav:// або davs://користувач@сервер/тека
 es: Dirección no válida: ftp://, sftp://, dav:// o davs://usuario@servidor/carpeta
-uk: Невідомий псевдонім «{s}» (свої — Налаштування → Запуск і навігація → Псевдоніми тек)
-es: Alias desconocido «{s}» (propios — Configuración → Inicio y navegación → Alias de carpetas)
+uk: Невідомий псевдонім «{s}» (свої — Налаштування → Додатково → Псевдоніми тек)
+es: Alias desconocido «{s}» (propios — Configuración → Avanzado → Alias de carpetas)
 uk: цей пк
 es: este equipo
 uk: Шлях не знайдено: {s}
@@ -1301,8 +1289,8 @@ uk: Експорт списку
 es: Exportar lista
 uk: CSV для Excel (*.csv)
 es: CSV para Excel (*.csv)
-uk: Список збережено: {} рядків
-es: Lista guardada: {} filas
+uk: Список збережено: {}
+es: Lista guardada: {}
 uk: Скопійовано рядків: {} — можна вставити в Excel
 es: Filas copiadas: {}; péguelas en Excel
 uk: Виберіть зображення (на диску, не в архіві)
@@ -1341,8 +1329,6 @@ uk: Швидкий перехід за назвою
 es: Salto rápido por nombre
 uk: Перетягування
 es: Arrastrar y soltar
-uk: Перемістити в іншу панель або теку (Ctrl — копіювати)
-es: Mover al otro panel o a una carpeta (Ctrl — copiar)
 uk: Не вдалося змінити шпалери
 es: No se pudo cambiar el fondo de pantalla
 uk: Вигляд:
@@ -1663,8 +1649,6 @@ uk: Системний
 es: Sistema
 uk: Архівний
 es: Archivo
-uk: Обрано: {}
-es: Seleccionado: {}
 uk: ☑ встановити · ☐ зняти · ▬ не змінювати
 es: ☑ activar · ☐ quitar · ▬ dejar sin cambios
 uk: Формат: дд.мм.рррр гг:хх
@@ -1811,9 +1795,9 @@ uk: Архів відкрито лише для читання: можна ві�
 es: El archivo comprimido está abierto en solo lectura: puede abrir y extraer
 uk: Не можна копіювати чи переміщати теку саму в себе
 es: Una carpeta no se puede copiar ni mover dentro de sí misma
-uk: Копіювання {what}{to}
+uk: Копіювання: {what}{to}
 es: Copiando {what}{to}
-uk: Переміщення {what}{to}
+uk: Переміщення: {what}{to}
 es: Moviendo {what}{to}
 uk: У Кошик: {what}
 es: A la Papelera: {what}
@@ -1951,8 +1935,8 @@ uk:   Готово
 es:   Listo
 uk: Невідоме хмарне сховище
 es: Almacenamiento en la nube desconocido
-uk: {}: не задано ідентифікатор клієнта — «Налаштування → Запуск і навігація → Хмарні сховища»
-es: {}: el ID de cliente no está configurado — «Configuración → Inicio y navegación → Almacenamiento en la nube»
+uk: {}: не задано ідентифікатор клієнта — «Налаштування → Додатково → Хмарні сховища»
+es: {}: el ID de cliente no está configurado — «Configuración → Avanzado → Almacenamiento en la nube»
 uk: читання відповіді
 es: leyendo la respuesta
 uk: невірна відповідь сервера: {e}
@@ -2007,8 +1991,6 @@ uk: <!doctype html><meta charset=utf-8><title>Тека</title><body style=\"font
 es: <!doctype html><meta charset=utf-8><title>Teka</title><body style=\"font-family:Segoe UI,sans-serif;margin:3em;background:#1e1f22;color:#ddd\"><h2>{text}</h2><p>Puede cerrar esta pestaña y volver a Teka.</p>
 uk: Вхід у {} скасовано
 es: Inicio de sesión en {} cancelado
-uk: {}: вхід скасовано ({err}{d})
-es: {}: inicio de sesión cancelado ({err}{d})
 uk: Невірна відповідь сервісу
 es: Respuesta del servicio no válida
 uk: {}: відповідь входу не збігається з запитом
@@ -2109,10 +2091,8 @@ uk: обробник перегляду Windows
 es: Controlador de vista previa de Windows
 uk: обробник перегляду Windows (запуск…)
 es: Controlador de vista previa de Windows (iniciando…)
-uk: Markdown · {lines} рядків
-es: Markdown · {lines} líneas
-uk: текст · {lines} рядків
-es: texto · {lines} líneas
+uk: текст · {}
+es: texto · {}
 uk: увесь файл
 es: archivo completo
 uk: перші 100 МБ
@@ -2155,8 +2135,8 @@ uk: назвою
 es: nombre
 uk: Точність: MD5 усього файлу або лише початку (швидше для великих відео й образів, але менш точно). Хеші запам'ятовуються — повторний пошук швидший.
 es: Precisión: MD5 de todo el archivo o solo del principio (más rápido con vídeos e imágenes grandes, pero menos preciso). Los hashes se recuerdan: repetir la búsqueda es más rápido.
-uk: Не менше
-es: Al menos
+uk: Не менше:
+es: Al menos:
 uk: 🔍 Шукати
 es: 🔍 Buscar
 uk: Збираю файли… {}
@@ -2747,12 +2727,8 @@ uk: power виділення кнопки дисків прапорці підк
 es: power selección botones de unidades casillas sugerencias clic lento cambiar nombre filtros globales ocultar menú contextual clic derecho icono clic abrir expandir este equipo unidades porcentaje
 uk: Мітки
 es: Etiquetas
-uk: мітка мітки колір назви кружечок фільтр
-es: etiqueta etiquetas color nombre punto filtro
-uk: Визначення міток
-es: Definiciones de etiquetas
-uk: мітка мітки назва колір свої власні визначення
-es: etiqueta etiquetas nombre color propias definiciones
+uk: мітка мітки колір назва назви кружечок фільтр свої власні визначення
+es: etiqueta etiquetas color nombre punto filtro propias definiciones
 uk: розмір розміри тек обчислювати автоматично мережа флешка
 es: tamaño tamaños de carpetas calcular automáticamente red usb unidad
 uk: Типи файлів
@@ -2779,8 +2755,6 @@ uk: кошик видалення підтвердження архіви zip 7z
 es: papelera eliminación confirmación archivos zip 7z copiar mover preguntar
 uk: Переглядач
 es: Visor
-uk: Зовнішні декодери
-es: Decodificadores externos
 uk: декодер плагін формат мініатюри imagemagick ffmpeg inkscape heic відео
 es: decodificador complemento formato miniaturas imagemagick ffmpeg inkscape heic vídeo
 uk: Фото й документи
@@ -2861,10 +2835,10 @@ uk: Компактні
 es: Compacto
 uk: Звичайні
 es: Normal
-uk: Кнопки панелі інструментів — галочка показує кнопку; порядок змінюється перетягуванням за ☰ або кнопками під списком (спершу клацніть пункт):
-es: Botones de la barra de herramientas: la casilla muestra un botón; cambie el orden arrastrando ☰ o con los botones de debajo de la lista (primero haga clic en un elemento):
-uk: ▶ {l}  (власна)
-es: ▶ {l}  (propio)
+uk: Галочка показує кнопку на панелі. Порядок змінюється перетягуванням за значок ліворуч або кнопками під списком (спершу клацніть пункт).
+es: La marca muestra el botón en la barra. El orden se cambia arrastrando el icono de la izquierda o con los botones bajo la lista (primero haga clic en un elemento).
+uk: {l}  (власна)
+es: {l}  (propio)
 uk: Типовий порядок
 es: Orden predeterminado
 uk: Кнопки, що запускають програми. У аргументах можна писати:
@@ -2875,10 +2849,6 @@ uk: Сценарій: «Програма» з «@» — команди по ря
 es: Script: un «Programa» que empieza por «@» — un comando por línea: @go ruta · @newtab · @pane other · @select *.jpg · @copyto {other} · @moveto · @filter · @run programa · @status · @refresh y otros comandos de «Teclas»
 uk: Сценарії Rhai (повноцінна мова) — довідка
 es: Scripts Rhai (un lenguaje completo): referencia
-uk: Підпис
-es: Etiqueta
-uk: Програма або @сценарій
-es: Programa o @script
 uk: Аргументи
 es: Argumentos
 uk: Клавіша
@@ -2887,44 +2857,32 @@ uk: Панель
 es: Barra de herramientas
 uk: Меню
 es: Menú
-uk: Пр. клік
-es: Clic derecho
 uk: натисніть…
 es: pulse…
 uk: Клік — задати клавішу; правий клік — прибрати
 es: Haga clic para asignar una tecla; clic derecho para quitarla
 uk: Показувати на панелі інструментів
 es: Mostrar en la barra de herramientas
-uk: Показувати в меню «Інструменти»
-es: Mostrar en el menú Herramientas
 uk: Показувати в контекстному меню (правий клік по файлах, порожньому місцю теки, теках дерева й дисках)
 es: Mostrar en el menú contextual (clic derecho en archivos, espacio vacío de una carpeta, carpetas del árbol y unidades)
 uk: + Додати кнопку
 es: + Añadir botón
 uk: Нова кнопка
 es: Botón nuevo
-uk: + Приклад: Блокнот
-es: + Ejemplo: Bloc de notas
 uk: Блокнот
 es: Bloc de notas
-uk: + Приклад: сценарій
-es: + Ejemplo: script
 uk: Програма, що починається з «@», — це список команд «Теки»
 es: Un programa que empieza por «@» es una lista de comandos de Teka
 uk: Фото → інша панель
 es: Fotos → otro panel
-uk: @select *.jpg; *.jpeg; *.png\n@copyto {other}\n@status Фото скопійовано
-es: @select *.jpg; *.jpeg; *.png\n@copyto {other}\n@status Fotos copiadas
-uk: + Приклад: Rhai
-es: + Ejemplo: Rhai
+uk: @if !ext jpg,jpeg,png\n@clear\n@select *.jpg; *.jpeg; *.png\n@endif\n@copyto {other}\n@status Копіюю фото
+es: @if !ext jpg,jpeg,png\n@clear\n@select *.jpg; *.jpeg; *.png\n@endif\n@copyto {other}\n@status Copiando fotos
 uk: Сценарій мовою Rhai: змінні, цикли, умови, функції
 es: Un script en el lenguaje Rhai: variables, bucles, condiciones, funciones
 uk: Великі фото → інша панель
 es: Fotos grandes → otro panel
-uk: #rhai\n// копіює виділені (або всі) фото, більші за 1 МБ\nlet src = selected();\nif src.len() < 2 { src = files().map(|f| f.path); }\nlet n = 0;\nfor f in src {\n    let e = ext(f).to_lower();\n    if (e == \"jpg\" || e == \"png\") && calc(\"розмір\", f) > 1048576 {\n        copy(f, other());\n        n += 1;\n    }\n}\nprint(`Великих фото: ${n}`);
-es: #rhai\n// copia las fotos seleccionadas (o todas) de más de 1 MB\nlet src = selected();\nif src.len() < 2 { src = files().map(|f| f.path); }\nlet n = 0;\nfor f in src {\n    let e = ext(f).to_lower();\n    if (e == \"jpg\" || e == \"png\") && calc(\"size\", f) > 1048576 {\n        copy(f, other());\n        n += 1;\n    }\n}\nprint(`Fotos grandes: ${n}`);
-uk: + Приклад: PowerShell тут
-es: + Ejemplo: PowerShell aquí
+uk: #rhai\n// копіює виділені (або всі) фото, більші за 1 МБ\nlet src = selected();\nif src.len() == 0 { src = files().map(|f| f.path); }\nlet n = 0;\nfor f in src {\n    let e = ext(f).to_lower();\n    if (e == \"jpg\" || e == \"png\") && calc(\"розмір\", f) > 1048576 {\n        copy(f, other());\n        n += 1;\n    }\n}\nprint(`Великих фото: ${n}`);
+es: #rhai\n// copia las fotos seleccionadas (o todas) de más de 1 MB\nlet src = selected();\nif src.len() == 0 { src = files().map(|f| f.path); }\nlet n = 0;\nfor f in src {\n    let e = ext(f).to_lower();\n    if (e == \"jpg\" || e == \"png\") && calc(\"size\", f) > 1048576 {\n        copy(f, other());\n        n += 1;\n    }\n}\nprint(`Fotos grandes: ${n}`);
 uk: Глобальна клавіша Ctrl+Alt+E — показати «Теку» з будь-якої програми
 es: Atajo global Ctrl+Alt+E: mostrar Teka desde cualquier programa
 uk: Фоновий режим
@@ -2993,8 +2951,6 @@ uk: Зберігати мітку й у самому файлі (потік NTFS
 es: Guardar la etiqueta también en el propio archivo (flujo NTFS): no se pierde cuando otros programas cambian el nombre o mueven el archivo
 uk: Лише на дисках NTFS; час зміни файлу не змінюється. Без цього мітки пам'ятаються лише за шляхом у teka.json.
 es: Solo unidades NTFS; la fecha de modificación del archivo no cambia. Sin esto, las etiquetas solo se recuerdan por la ruta en teka.json.
-uk: Назви й кольори міток змінюються на сторінці «Визначення міток».
-es: Los nombres y colores de las etiquetas se cambian en la página «Definiciones de etiquetas».
 uk: Мітка ставиться правим кліком → «Мітка» або в меню «Інструменти». Щоб мітити файли автоматично за умовами — Інструменти → Бібліотека фільтрів → «Мітити файли, що підходять».
 es: La etiqueta se pone con clic derecho → «Etiqueta» o en el menú Herramientas. Para etiquetar archivos automáticamente por condiciones: Herramientas → Biblioteca de filtros → «Etiquetar los archivos coincidentes».
 uk: Розгортати в дереві шлях до теки активної панелі й прокручувати до неї
@@ -3097,7 +3053,7 @@ uk: Власна тека
 es: Carpeta personalizada
 uk: Кнопка «Додому» 🏠 відкриває
 es: El botón Inicio 🏠 abre
-uk: D:\Робота
+uk: D:\\Робота
 es: D:\\Trabajo
 uk: Під час запуску «Теки»
 es: Al iniciar Teka
@@ -3135,11 +3091,9 @@ uk: Фото RAW
 es: Fotos RAW
 uk: Розширення:
 es: Extensiones:
-uk: Видалити тип
-es: Eliminar tipo
 uk: Програма:
 es: Programa:
-uk: C:\Program Files\…\program.exe (порожньо — як у Windows)
+uk: C:\\Program Files\\…\\program.exe (порожньо — як у Windows)
 es: C:\\Program Files\\…\\programa.exe (vacío — como en Windows)
 uk: Такого файлу немає
 es: No existe ese archivo
@@ -3177,28 +3131,28 @@ uk: Коли в показаній теці з'явилися нові файл�
 es: Cuando aparecen archivos nuevos en la carpeta mostrada (event_data(): dir, files — rutas):
 uk: let d = event_data(); print(`Нових файлів: ${d.files.len()}`);
 es: let d = event_data(); print(`Archivos nuevos: ${d.files.len()}`);
-uk: + Приклад: кількість фото
-es: + Ejemplo: número de fotos
+uk: Кількість фото
+es: Número de fotos
 uk: // показати, скільки фото в теці\nlet n = files().filter(|f| [\"jpg\", \"jpeg\", \"png\"].contains(f.ext.to_lower())).len();\nif n > 0 { print(`Фото в теці: ${n}`); }
 es: // mostrar cuántas fotos hay en la carpeta\nlet n = files().filter(|f| [\"jpg\", \"jpeg\", \"png\"].contains(f.ext.to_lower())).len();\nif n > 0 { print(`Fotos en la carpeta: ${n}`); }
-uk: + Приклад: розмір виділеного
-es: + Ejemplo: tamaño de la selección
+uk: Розмір виділеного
+es: Tamaño de la selección
 uk: // сумарний розмір виділених файлів\nlet total = 0;\nfor f in selected() { let i = info(f); if type_of(i) == \"map\" && !i.is_dir { total += i.size; } }\nif selected().len() > 1 { print(`Виділено ${selected().len()}: ${total / 1024} КБ`); }
 es: // tamaño total de los archivos seleccionados\nlet total = 0;\nfor f in selected() { let i = info(f); if type_of(i) == \"map\" && !i.is_dir { total += i.size; } }\nif selected().len() > 1 { print(`Seleccionados ${selected().len()}: ${total / 1024} KB`); }
-uk: + Приклад: сигнал після довгої операції
-es: + Ejemplo: aviso tras una operación larga
-uk: // повідомити про довгі операції й помилки\nlet d = event_data();\nif !d.ok { print(`Помилка: ${d.title} — ${d.error}`); }\nelse if d.secs > 20.0 { print(`Завершено за ${d.secs.round()} с: ${d.title}`); }
-es: // avisar de operaciones largas y errores\nlet d = event_data();\nif !d.ok { print(`Error: ${d.title} — ${d.error}`); }\nelse if d.secs > 20.0 { print(`Terminado en ${d.secs.round()} s: ${d.title}`); }
-uk: + Приклад: назва вкладки
-es: + Ejemplo: nombre de la pestaña
+uk: Сигнал після довгої операції
+es: Aviso tras una operación larga
+uk: // повідомити про довгі операції й помилки\nlet d = event_data();\nif !d.ok { print(`Помилка: ${d.title} — ${d.error}`); }\nelse if d.secs > 20.0 { print(`Завершено за ${d.secs.round().to_int()} с: ${d.title}`); }
+es: // avisar de operaciones largas y errores\nlet d = event_data();\nif !d.ok { print(`Error: ${d.title} — ${d.error}`); }\nelse if d.secs > 20.0 { print(`Terminado en ${d.secs.round().to_int()} s: ${d.title}`); }
+uk: Назва вкладки
+es: Nombre de la pestaña
 uk: // показати, яка вкладка активна\nlet d = event_data();\nprint(`Вкладка ${d.index + 1} з ${d.count}: ${file_name(dir())}`);
 es: // mostrar qué pestaña está activa\nlet d = event_data();\nprint(`Pestaña ${d.index + 1} de ${d.count}: ${file_name(dir())}`);
-uk: + Приклад: виділити нові файли
-es: + Ejemplo: seleccionar archivos nuevos
+uk: Виділити нові файли
+es: Seleccionar archivos nuevos
 uk: // виділити файли, що щойно з'явилися (напр. завантаження), якщо тека в активній панелі\nlet d = event_data();\nif d.dir == dir() {\n    select(d.files);\n    print(`Нових файлів: ${d.files.len()}`);\n}
 es: // seleccionar los archivos que acaban de aparecer (p. ej. descargas) si la carpeta está en el panel activo\nlet d = event_data();\nif d.dir == dir() {\n    select(d.files);\n    print(`Archivos nuevos: ${d.files.len()}`);\n}
-uk: + Приклад: фільтр у «Завантаженнях»
-es: + Ejemplo: filtro en Descargas
+uk: Фільтр у «Завантаженнях»
+es: Filtro en Descargas
 uk: // у «Завантаженнях» — лише нові архіви й інсталятори\nif file_name(dir()) == \"Downloads\" || file_name(dir()) == \"Завантаження\" {\n    filter(\"*.zip;*.7z;*.exe;*.msi\");\n}
 es: // en Descargas: solo archivos comprimidos e instaladores nuevos\nif file_name(dir()) == \"Downloads\" || file_name(dir()) == \"Descargas\" {\n    filter(\"*.zip;*.7z;*.exe;*.msi\");\n}
 uk: Пункти «Теки» в контекстному меню
@@ -3207,32 +3161,20 @@ uk: Зніміть позначку, щоб сховати пункт. Щоб з
 es: Desmarque un elemento para ocultarlo. Para cambiar el orden, arrastre un elemento por el tirador de la izquierda o haga clic en él y pulse «Arriba» o «Abajo» debajo de la lista (dentro de un grupo entre separadores). Algunos elementos solo aparecen con cierta selección (carpeta, archivo comprimido, foto). Menú compacto o completo: «Lista de archivos → Visualización».
 uk: ↺ Показати всі пункти в типовому порядку
 es: ↺ Mostrar todos los elementos en el orden predeterminado
-uk: Програми, що перетворюють файл на PNG для мініатюр і переглядача: ImageMagick, ffmpeg (кадр з відео), Inkscape… У «Аргументах» {in} — файл, {out} — PNG, який має з'явитися, {size} — потрібний розмір. Програма запускається без вікна, найдовше 30 с. Вбудовані PSD/TGA мають перевагу.
-es: Programas que convierten un archivo en PNG para miniaturas y el visor: ImageMagick, ffmpeg (un fotograma de vídeo), Inkscape… En «Argumentos», {in} es el archivo, {out} el PNG que debe aparecer y {size} el tamaño requerido. El programa se ejecuta sin ventana, como máximo 30 s. PSD/TGA integrados tienen prioridad.
 uk: + Додати
 es: + Añadir
-uk: + Зразок ▾
-es: + Ejemplo ▾
 uk: Після «Застосувати» мініатюри вже показаних файлів оновляться після переходу в теку.
 es: Tras «Aplicar», las miniaturas de los archivos ya mostrados se actualizan al volver a entrar en la carpeta.
 uk: Свої панелі з команд «Теки» й власних кнопок: зверху, знизу, ліворуч, плаваючі або окремим меню в рядку меню. Показати чи сховати — «Панелі ▾ → Власні панелі».
 es: Barras propias de comandos de Teka y botones propios: arriba, abajo, a la izquierda, flotantes o como un menú aparte en la barra de menús. Mostrar u ocultar: «Paneles ▾ → Barras de herramientas propias».
 uk: Показувати
 es: Mostrar
-uk: Видалити панель
-es: Eliminar barra
 uk: Лівіше
 es: Izquierda
 uk: Правіше
 es: Derecha
-uk: + Команда ▾
-es: + Comando ▾
-uk: + Власна кнопка ▾
-es: + Botón propio ▾
 uk: Власних кнопок ще немає
 es: Aún no hay botones propios
-uk: + Роздільник
-es: + Separador
 uk: + Нова панель
 es: + Nueva barra
 uk: Готові набори ▾
@@ -3243,8 +3185,6 @@ uk: Розмір, КБ
 es: Tamaño, KB
 uk: Праворуч (числа)
 es: Alineado a la derecha (números)
-uk: Видалити стовпець
-es: Eliminar columna
 uk: Вираз:
 es: Expresión:
 uk: округлити(розмір / 1024)
@@ -3277,14 +3217,6 @@ uk: Що індексувати
 es: Qué indexar
 uk: Диск {d}
 es: Unidad {d}
-uk: Тека {r}
-es: Carpeta {r}
-uk: Не індексувати цю теку
-es: No indexar esta carpeta
-uk: окрема тека, напр. \\\\сервер\\спільна або D:\\Архів
-es: una carpeta aparte, p. ej. \\\\servidor\\recurso o D:\\Archivo
-uk: + Додати теку
-es: + Añadir carpeta
 uk: Якщо нічого не вибрано — індексуються всі локальні диски. Знімні й мережеві диски додаються лише як окрема тека.
 es: Si no se selecciona nada, se indexan todas las unidades locales. Las unidades extraíbles y de red solo se pueden añadir como carpeta aparte.
 uk: Індекс зараз вимкнено. Зміни на цій сторінці діють після «Застосувати».
@@ -3683,8 +3615,6 @@ uk: Пункту меню «{}» зараз немає
 es: El elemento de menú «{}» no está disponible ahora
 uk: Пункт меню
 es: Elemento de menú
-uk: + Пункт меню ▾
-es: + Elemento de menú ▾
 uk: Win+E знову відкриває Провідник
 es: Win+E vuelve a abrir el Explorador de archivos
 uk: Win+E тепер відкриває «Теку»
@@ -3709,10 +3639,6 @@ uk: Тека, яку відкривати в Провіднику
 es: Carpeta que se abrirá en el Explorador de archivos
 uk: Не вдалося перехопити Win+E: {}
 es: No se pudo interceptar Win+E: {}
-uk: тримати
-es: conservar
-uk: останніх
-es: últimas
 uk: Відновити налаштування з копії
 es: Restaurar la configuración desde una copia
 uk: Налаштування «Теки» (*.json)
@@ -3787,8 +3713,8 @@ uk: Потрібно місця: {}
 es: Espacio necesario: {}
 uk: Копіювання…
 es: Copiando…
-uk: Готово: {}
-es: Listo: {}
+uk: Скасовано: {}
+es: Deshecho: {}
 uk: Відкрити теку
 es: Abrir carpeta
 uk: Записати
@@ -3810,7 +3736,7 @@ es: ¿Restablecer el resto de ajustes a los valores de fábrica?
 uk: Скинути…
 es: Restablecer…
 uk: Резервні копії налаштувань…
-es: Copias de seguridad de los ajustes…
+es: Copias de seguridad de la configuración…
 uk: Зберегти частину налаштувань, відновити з копії, портативна «Тека» на флешку, скидання
 es: Guardar parte de los ajustes, restaurar desde una copia, Teka portátil en USB, restablecer
 uk: Тека копій: {}
@@ -3851,10 +3777,6 @@ uk: Звіт скопійовано
 es: Informe copiado
 uk: Повідомити на GitHub
 es: Informar en GitHub
-uk: Звіт про збій
-es: Informe de fallo
-uk: Що ви робили перед цим?
-es: ¿Qué estaba haciendo antes de esto?
 uk: (звіт обрізано — повний скопійовано, вставте його сюди: Ctrl+V)
 es: (informe recortado: el completo está copiado, péguelo aquí: Ctrl+V)
 uk: Відкрити теку журналу
@@ -3871,10 +3793,6 @@ uk: Таблиці Excel
 es: Hojas de Excel
 uk: Презентації PowerPoint
 es: Presentaciones de PowerPoint
-uk: Інші (через обробники перегляду Windows)
-es: Otros (con los controladores de vista previa de Windows)
-uk: Відкривати в «Теці» (зняти позначку — програмою Windows, напр. Microsoft Office):
-es: Abrir en Teka (desmarcar: con el programa de Windows, p. ej. Microsoft Office):
 uk: Свої розширення
 es: Extensiones propias
 uk: Завжди в «Теці»:
@@ -3889,8 +3807,8 @@ uk: новіший
 es: más reciente
 uk: «{}» уже є в цій теці
 es: «{}» ya está en esta carpeta
-uk: Виберіть, що зробити з файлом, який копіюється.
-es: Elija qué hacer con el archivo que se copia.
+uk: Виберіть, що зробити з новим файлом.
+es: Elija qué hacer con el archivo nuevo.
 uk: Для всіх наступних конфліктів (або Shift)
 es: Para todos los conflictos siguientes (o Mayús)
 uk: Залишити наявний, новий не копіювати
@@ -3903,8 +3821,8 @@ uk: Наявний — у теці призначення
 es: Existente — en la carpeta de destino
 uk: Новий отримає назву «{}»
 es: El nuevo se llamará «{}»
-uk: Новий — звідки копіюється
-es: Nuevo — origen de la copia
+uk: Новий — той, що прийде
+es: Nuevo — el que llega
 uk: Клік — гортати вкладки праворуч, утримання — список усіх вкладок
 es: Clic: desplazar las pestañas a la derecha; mantener: lista de todas las pestañas
 uk: Клік — гортати вкладки ліворуч, утримання — список усіх вкладок
@@ -4006,8 +3924,10 @@ es: Programas (*.exe)
 uk: Це стосується архівів, які відкривають у «Теці». Для робочого столу й інших програм — «Система → Windows і фоновий режим → Відкривати архіви в «Теці»…».
 es: Se refiere a los archivos comprimidos que se abren desde Teka. Para el escritorio y otros programas: Sistema → Windows y modo en segundo plano → «Abrir archivos comprimidos en Teka…».
 
-uk: ZIP, RAR, 7z, TAR, GZ, CAB «Тека» читає без сторонніх програм. Для ISO, WIM та рідкісних форматів потрібен 7-Zip або NanaZip. Будь-який архів можна відкрити як теку й через правий клік.
-es: Teka lee ZIP, RAR, 7z, TAR, GZ y CAB sin otros programas. ISO, WIM y los formatos poco comunes requieren 7-Zip o NanaZip. Cualquier archivo comprimido también se puede abrir como carpeta con el botón derecho.
+uk: ZIP, RAR, 7z, TAR, GZ, CAB «Тека» читає без сторонніх програм. Будь-який архів можна відкрити як теку й через правий клік.
+es: Teka lee ZIP, RAR, 7z, TAR, GZ y CAB sin otros programas. Cualquier archivo comprimido se puede abrir también como carpeta con un clic derecho.
+uk: Для ISO, WIM та рідкісних форматів потрібна безкоштовна програма 7-Zip або NanaZip; на цьому комп'ютері її не знайдено.
+es: Para ISO, WIM y formatos poco comunes hace falta el programa gratuito 7-Zip o NanaZip; no se ha encontrado en este equipo.
 
 uk: Відкрити в архіваторі
 es: Abrir en un compresor
@@ -4048,8 +3968,6 @@ uk: Відміна пакетного перейменування: {what}
 es: Deshacer cambio de nombre por lotes: {what}
 uk: Змінити підключення
 es: Editar conexión
-uk: Порожній пароль — лишити збережений.
-es: Contraseña vacía: se mantiene la guardada.
 uk: Підключення збережено
 es: Conexión guardada
 uk: «0001» — почати з 1 і писати 4 цифри
@@ -4068,8 +3986,8 @@ uk: Дії
 es: Acciones
 uk: За правилами
 es: Según reglas
-uk: Застосовувати дії й без збігу з назвою
-es: Aplicar acciones aunque el nombre no coincida
+uk: Дії — і для назв без збігу
+es: Acciones también sin coincidencia
 uk: Зберегти набір…
 es: Guardar ajuste…
 uk: Зберегти поточні налаштування як набір
@@ -4088,10 +4006,10 @@ uk: Нові назви — з буфера обміну ({})
 es: Nombres nuevos del portapapeles ({})
 uk: Нумерувати від:
 es: Numerar desde:
-uk: Нумерувати однакові нові назви
-es: Numerar si los nombres coinciden
-uk: Однакові назви з різним розширенням — як одна
-es: Tratar nombres iguales con otra extensión como uno
+uk: Номер до однакових назв
+es: Número en nombres iguales
+uk: Спільний номер для пар (jpg + raw)
+es: Un número para parejas (jpg + raw)
 uk: Параметри
 es: Opciones
 uk: Перейменовано: {}
@@ -4152,8 +4070,6 @@ uk: Діє й на всі вкладені теки, що не мають сво
 es: También se aplica a las subcarpetas sin formato propio
 uk: З підтеками
 es: Con subcarpetas
-uk: Забути формат цієї теки
-es: Olvidar el formato de esta carpeta
 uk: Збережених форматів ще немає.
 es: Aún no hay formatos guardados.
 uk: Збережені формати тек
@@ -4212,8 +4128,6 @@ uk: ще {} хв {} с
 es: faltan {} min {} s
 uk: … і ще {}
 es: … y {} más
-uk: Автоматично (кілька — між SSD і мережевими теками, по одному — на HDD і флешках)
-es: Automático (varios entre SSD y carpetas de red, de uno en uno en HDD y memorias USB)
 uk: В окремому вікні (графік швидкості, файли, черга)
 es: En una ventana aparte (gráfico de velocidad, archivos, cola)
 uk: Великі файли (від 256 МБ) копіювати без кешу Windows
@@ -4246,8 +4160,8 @@ uk: — — середня
 es: — — media
 uk: {} с
 es: {} s
-uk: Відкрити вікно копіювання
-es: Abrir la ventana de copia
+uk: Відкрити вікно перебігу
+es: Abrir la ventana de progreso
 uk: Клацніть, щоб відкрити вікно; права кнопка — пауза й скасування
 es: Haz clic para abrir la ventana; clic derecho para pausar o cancelar
 uk: чекає відповіді: файл уже існує
@@ -4261,9 +4175,9 @@ es: No se copió todo
 uk: Пропущено файлів: {}
 es: Archivos omitidos: {}
 uk: Виправте причину (закрийте програму, що тримає файл, звільніть місце, підключіть диск) і натисніть «Повторити».
-es: Corrige la causa (cierra el programa que bloquea el archivo, libera espacio, conecta la unidad) y pulsa «Reintentar».
+es: Corrija la causa (cierre el programa que bloquea el archivo, libere espacio, conecte la unidad) y pulse «Reintentar».
 uk: Звільніть місце й натисніть «Перевірити ще раз». Файли, які буде замінено, теж звільнять трохи місця.
-es: Libera espacio y pulsa «Comprobar de nuevo». Los archivos que se sustituirán también liberan algo de espacio.
+es: Libere espacio y pulse «Comprobar de nuevo». Los archivos que se sustituirán también liberan algo de espacio.
 uk: Копіювати все одно
 es: Copiar de todos modos
 uk: Не вдалося перемістити
@@ -4308,8 +4222,6 @@ uk: Питати перед переміщенням
 es: Preguntar antes de mover
 uk: Питати перед копіюванням і переміщенням
 es: Preguntar antes de copiar y mover
-uk: Стосується кнопок, меню, Ctrl+V і перетягування. Розпакування з архіву й передавання на сервер не питають.
-es: Se aplica a botones, menús, Ctrl+V y arrastrar y soltar. Extraer de un archivo comprimido y las transferencias a un servidor no preguntan.
 uk: Закрити вкладку (Ctrl+W)
 es: Cerrar la pestaña (Ctrl+W)
 uk: Кнопка «✕» на кожній вкладці (крім закріплених і єдиної)
@@ -4736,9 +4648,6 @@ es: Falta «)» después de los argumentos de «{w}»
 uk: «{w}» потребує аргументів: {n}
 es: «{w}» necesita argumentos: {n}
 
-uk: Неправильний regex: {}
-es: Regex incorrecta: {}
-
 uk: Невідоме слово «{w}»
 es: Palabra desconocida «{w}»
 
@@ -5014,3 +4923,1018 @@ es: El tamaño y los días deben ser números
 
 uk: Вийде понад 999 частин — збільште розмір
 es: Saldrían más de 999 partes: elija un tamaño mayor
+
+uk: Захищене з'єднання (HTTPS)
+es: Conexión segura (HTTPS)
+
+uk: Без HTTPS пароль іде мережею відкрито.
+es: Sin HTTPS, la contraseña viaja por la red sin cifrar.
+
+uk: порожній — лишити збережений
+es: vacía: conservar la guardada
+
+uk: У теці «{}» вже є {what}. Замінити?
+es: La carpeta «{}» ya contiene {what}. ¿Reemplazar?
+
+uk: Як часто
+es: Con qué frecuencia
+
+uk: Скільки копій тримати
+es: Copias que se conservan
+
+uk: Стосується кнопок, меню, Ctrl+V і перетягування. Розпакування з архіву й передавання на сервер питають, лише коли там уже є такі файли.
+es: Se aplica a los botones, los menús, Ctrl+V y al arrastrar. Extraer de un archivo comprimido y copiar a un servidor solo preguntan si allí ya hay esos archivos.
+uk: Картинки з інтернету «Тека» не завантажує: сайт дізнався б, що ви відкрили цей файл.
+es: Teka no descarga imágenes de internet: el sitio sabría que ha abierto este archivo.
+uk: Картинки немає поруч із файлом.
+es: La imagen no está junto al archivo.
+uk: У Windows немає переглядача для цього типу файлів.
+es: Windows no tiene vista previa para este tipo de archivo.
+uk: Він з'являється разом із програмою, що відкриває такі файли, напр. Microsoft Office.
+es: Se instala junto con un programa que abre estos archivos, p. ej. Microsoft Office.
+uk: Відкрити звичайною програмою
+es: Abrir con el programa habitual
+uk: Показати байти файлу
+es: Mostrar los bytes del archivo
+uk: «Тека»
+es: Teka
+uk: переглядач іншої програми
+es: vista previa de otro programa
+uk: окрема програма Windows
+es: un programa de Windows aparte
+uk: Переглядач іншої програми показує документ точніше, але з'являється лише разом із нею (Microsoft Office, PowerToys). Немає його — показує «Тека», а чого не вміє, відкриває окрема програма.
+es: La vista previa de otro programa muestra el documento con más exactitud, pero solo existe junto con él (Microsoft Office, PowerToys). Sin ella lo muestra Teka, y lo que Teka no sabe mostrar se abre en un programa aparte.
+uk: Файл захищено паролем.
+es: El archivo está protegido con contraseña.
+uk: Файл завеликий для перегляду.
+es: El archivo es demasiado grande para mostrarlo.
+uk: Файл пошкоджено — показати його не вдалося.
+es: El archivo está dañado y no se pudo mostrar.
+uk: За шириною вікна (0)
+es: Ajustar al ancho (0)
+uk: Сторінка: клацніть і введіть номер (PgUp, PgDn, Home, End)
+es: Página: haga clic y escriba el número (Re Pág, Av Pág, Inicio, Fin)
+uk: Темний документ (D)
+es: Documento oscuro (D)
+uk: Виноски
+es: Notas al pie
+uk: Діаграма
+es: Gráfico
+uk: Схема
+es: Diagrama
+uk: Документ завеликий: показано лише початок
+es: El documento es demasiado grande: solo se muestra el principio
+uk: Порожній аркуш
+es: Hoja vacía
+uk: На цьому аркуші лише діаграма
+es: Esta hoja solo contiene un gráfico
+uk: Теку «{}» на сервері не відкрито, тож невідомо, чи є в ній файли з такими назвами. Якщо є, їх буде замінено. Копіювати?
+es: La carpeta «{}» del servidor no está abierta, por lo que no se sabe si contiene archivos con esos nombres. Si los hay, se reemplazarán. ¿Copiar?
+uk: Інші
+es: Otros
+uk: Тека на сервері, яка відкриється одразу після підключення, напр. /home/ivan/photos. Порожнє поле — найвища тека сервера (/).
+es: La carpeta del servidor que se abre justo después de conectar, p. ej. /home/ivan/photos. Un campo vacío significa la carpeta superior del servidor (/).
+uk: Пароль зберігає сама Windows для вашого облікового запису, у файлах «Теки» його немає. Без позначки «Тека» спитає його знову після перезапуску.
+es: Windows mismo guarda la contraseña para su cuenta; no está en los archivos de Teka. Sin la marca, Teka volverá a pedirla después de reiniciarse.
+uk: Прибрати вибрані
+es: Quitar los seleccionados
+uk: Позначте теки у списку
+es: Marque las carpetas de la lista
+uk: Забути формати вибраних тек (Delete). Самі теки й файли лишаються.
+es: Olvidar los formatos de las carpetas seleccionadas (Supr). Las carpetas y los archivos se conservan.
+uk: Кожен клік додає файл до вибраних або прибирає з них, ніби затиснуто Ctrl. Зняти все — клік по порожньому місцю списку.
+es: Cada clic añade un archivo a la selección o lo quita de ella, como si se mantuviera pulsado Ctrl. Para quitarla toda, haga clic en un lugar vacío de la lista.
+uk: Кілька вкладок складаються в одну: у смузі стос займає місце однієї вкладки, а коли його відкрито, його вкладки видно в другому рядку.
+es: Varias pestañas se juntan en una: en la barra una pila ocupa el lugar de una pestaña y, cuando está abierta, sus pestañas se ven en una segunda fila.
+uk: Дані йдуть з диска на диск повз оперативну пам'ять, тож інші програми не гальмують. Вимкніть, якщо великі файли копіюються повільніше, ніж у Провіднику.
+es: Los datos van de disco a disco sin pasar por la memoria, así que los demás programas no se ralentizan. Desactívelo si los archivos grandes se copian más despacio que en el Explorador.
+uk: Шаблон: * — будь-який текст, ? — один знак, напр. *.jpeg → *.jpg.\nЗнайти й замінити: міняє шматок назви, решта лишається.\nРегулярний вираз — для складних правил; \\1 — те, що знайдено в перших дужках.
+es: Patrón: * es cualquier texto, ? es un carácter, p. ej. *.jpeg → *.jpg.\nBuscar y reemplazar: cambia una parte del nombre, el resto se queda.\nExpresión regular: para reglas difíciles; \\1 es lo encontrado en el primer paréntesis.
+uk: Регістр і номер дістають і файли, назва яких не підходить під правило вгорі.
+es: Las mayúsculas y el número se aplican también a los archivos cuyo nombre no encaja en la regla de arriba.
+uk: Якщо за правилом кілька файлів мали б однакову назву, до неї додається номер. Без позначки такі файли не перейменовуються.
+es: Si la regla diera el mismo nombre a varios archivos, se le añade un número. Sin la marca, esos archivos no se renombran.
+uk: Під час нумерації «фото.jpg» і «фото.raw» дістають той самий номер.
+es: Al numerar, «foto.jpg» y «foto.raw» reciben el mismo número.
+uk: Адреса спільної теки в мережі: \\\\ім'я-комп'ютера\\тека, напр. \\\\server\\photos. Кнопка «Огляд…» шукає комп'ютери й теки сама.
+es: La dirección de una carpeta compartida en la red: \\\nombre-del-equipo\\carpeta, p. ej. \\\\server\\photos. «Examinar…» busca equipos y carpetas por sí solo.
+uk: Відео: кадр на мініатюрі й у панелі перегляду
+es: Vídeos: un fotograma en la miniatura y en el panel de vista previa
+uk: Рідкісні зображення: GIMP (XCF), OpenEXR, JPEG 2000 та інші
+es: Imágenes poco comunes: GIMP (XCF), OpenEXR, JPEG 2000 y otras
+uk: Векторні рисунки: Illustrator (AI), CorelDRAW (CDR)
+es: Dibujos vectoriales: Illustrator (AI), CorelDRAW (CDR)
+uk: Більше мініатюр
+es: Más miniaturas
+uk: Для цих файлів «Теці» потрібна безкоштовна програма. Якщо вона є на комп'ютері, досить поставити позначку.
+es: Para estos archivos Teka necesita un programa gratuito. Si está en el equipo, basta con poner la marca.
+uk: пошук програми…
+es: buscando el programa…
+uk: Програми {} на цьому комп'ютері не знайдено.
+es: No se ha encontrado {} en este equipo.
+uk: Сайт програми
+es: Sitio web del programa
+uk: Вказати файл…
+es: Indicar el archivo…
+uk: Власні правила
+es: Reglas propias
+uk: Інша програма й інші типи файлів
+es: Otro programa y otros tipos de archivo
+uk: Підходить будь-яка програма, що вміє зробити з файлу PNG. У «Аргументах» {in} — файл, {out} — PNG, який має з'явитися, {size} — потрібний розмір. Програма запускається без вікна, найдовше 30 с.
+es: Sirve cualquier programa que pueda convertir un archivo en PNG. En «Argumentos», {in} es el archivo, {out} el PNG que debe aparecer y {size} el tamaño necesario. El programa se ejecuta sin ventana, 30 s como máximo.
+uk: Додатково
+es: Avanzado
+uk: Не змінювати розмір вікна
+es: No cambiar el tamaño de la ventana
+uk: Вікно лишається таким, яким ви його зробили, а фото вписується в нього. Без позначки вікно щоразу набуває розміру фото.
+es: La ventana se queda como usted la haya dejado y la foto se ajusta a ella. Sin la marca, la ventana toma el tamaño de cada foto.
+uk: Вибрати теку
+es: Elegir una carpeta
+uk: Вибрати програму
+es: Elegir un programa
+uk: Повернути 100 %
+es: Volver al 100 %
+uk: Клавіша:
+es: Tecla:
+uk: Сценарій:
+es: Script:
+uk: Показувати:
+es: Mostrar:
+uk: на панелі
+es: barra
+uk: у меню «Інструменти»
+es: menú «Herramientas»
+uk: у меню правої кнопки
+es: menú del clic derecho
+uk: Увімкнено
+es: Activado
+uk: Автоматично
+es: Automático
+uk: Автоматично: кілька файлів — між SSD і мережевими теками, по одному — на HDD і флешках.
+es: Automático: varios archivos entre SSD y carpetas de red, uno por uno en HDD y memorias USB.
+uk: Позначте рядки у списку
+es: Marque filas de la lista
+uk: Окремі теки
+es: Carpetas aparte
+uk: Тека для індексу
+es: Carpeta para el índice
+uk: PowerShell у поточній теці
+es: PowerShell en la carpeta actual
+uk: Клацніть збережену тему
+es: Haga clic en un tema guardado
+uk: Місце:
+es: Lugar:
+uk: Кнопки:
+es: Botones:
+uk: + Додати ▾
+es: + Añadir ▾
+uk: Роздільник
+es: Separador
+uk: Команда
+es: Comando
+
+uk: ⏸ Пауза
+es: ⏸ Pausa
+
+uk: ▶ Продовжити
+es: ▶ Reanudar
+
+uk: ⛶ Відкрити вікно перебігу
+es: ⛶ Abrir la ventana de progreso
+
+uk: ✕ Скасувати
+es: ✕ Cancelar
+
+uk: ⏶ Вище
+es: ⏶ Arriba
+
+uk: ⏷ Нижче
+es: ⏷ Abajo
+
+uk: ↺ Повторити пропущені
+es: ↺ Reintentar omitidos
+
+uk: ⏷ Сховати
+es: ⏷ Ocultar
+
+uk: 📋 Копіювати список
+es: 📋 Copiar la lista
+
+uk: 🗑 Прибрати
+es: 🗑 Quitar
+
+uk: 🗑 Прибрати вибрані
+es: 🗑 Quitar los seleccionados
+
+uk: ↺ За замовчуванням
+es: ↺ Predeterminado
+
+uk: ✏ Змінити
+es: ✏ Cambiar
+
+uk: ✕ Без клавіші
+es: ✕ Sin tecla
+
+uk: ⏴ Лівіше
+es: ⏴ Izquierda
+
+uk: ⏵ Правіше
+es: ⏵ Derecha
+
+uk: mcp api json командний рядок команди скрипт автоматизація помічник ші claude autohotkey керування ззовні
+es: mcp api json línea de comandos comandos script automatización asistente ia claude autohotkey control remoto
+
+uk: дерево розгортати шлях згортати цей пк значок клік гілка розділи порядок сховати бібліотеки
+es: árbol expandir ruta contraer este equipo icono clic rama secciones orden ocultar bibliotecas
+
+uk: зовнішні декодери декодер плагін відео кадр gimp illustrator coreldraw формат мініатюри imagemagick ffmpeg inkscape heic відео
+es: decodificadores externos decodificador complemento vídeo fotograma gimp illustrator coreldraw formato miniaturas imagemagick ffmpeg inkscape heic
+
+uk: копіювання переміщення заміна конфлікт існує замінити пропустити лише читання атрибут швидкість потоки кеш вікно прогрес хід
+es: copiar mover reemplazo conflicto existe reemplazar omitir solo lectura atributo velocidad hilos caché ventana progreso
+
+uk: переглядач фото зображення документи pdf markdown office word excel формати розширення програма відкривати фон шахівка поверх накладка f10
+es: visor foto imagen documentos pdf markdown office word excel formatos extensión programa abrir fondo tablero encima superposición f10
+
+uk: скинути заводські типові резервна копія експорт імпорт відновити флешка портативна backup
+es: restablecer fábrica predeterminados copia de seguridad backup exportar importar restaurar memoria usb portátil
+
+uk: формат сортування стовпці ширини закріпити зберегти теку тека запам'ятати вигляд
+es: formato ordenar columnas anchos fijar guardar carpeta recordar vista
+
+uk: Фото_2024_0042.jpg
+es: Photo_2024_0042.jpg
+
+uk: C:\\Фото\\Фото_2024_0042.jpg
+es: C:\\Fotos\\Photo_2024_0042.jpg
+
+uk: Файл JPG
+es: Archivo JPG
+
+uk: Повідомити про проблему
+es: Informar de un problema
+
+uk: ⚑ Повідомити про проблему
+es: ⚑ Informar de un problema
+
+uk: Щось інше працює не так?
+es: ¿Falla otra cosa?
+
+uk: Відкриває коротку форму на GitHub. Версії «Теки» і Windows уже вписано, вам лишається розповісти, що сталося. Потрібен вхід у GitHub.
+es: Abre un formulario breve en GitHub. Las versiones de Teka y Windows ya están escritas; solo tiene que contar qué ocurrió. Debe haber iniciado sesión en GitHub.
+
+uk: Диск захищено від запису
+es: El disco está protegido contra escritura
+
+uk: На диску не вистачає місця
+es: No hay suficiente espacio en el disco
+
+uk: Диск не відповідає: помилка читання чи запису
+es: El disco no responde: error de lectura o escritura
+
+uk: Зв'язок із мережею обірвався
+es: Se perdió la conexión de red
+
+uk: Надто довгий шлях
+es: La ruta es demasiado larga
+
+uk: Назва файлу:
+es: Nombre del archivo:
+
+uk: У буфері обміну немає файлів
+es: No hay archivos en el portapapeles
+
+uk: Стерти вільне місце можна лише на диску цього комп'ютера
+es: El espacio libre solo se puede borrar en una unidad de este equipo
+
+uk: Стерти можна лише те, що лежить на диску: не в архіві, не на сервері й не в Кошику
+es: Solo se puede borrar lo que está en una unidad: no en un archivo comprimido, un servidor ni la Papelera
+
+uk: це місце належить Windows або програмам
+es: este lugar pertenece a Windows o a los programas
+
+uk: Стерти без відновлення…
+es: Borrar sin recuperación…
+
+uk: Стерти без відновлення
+es: Borrar sin recuperación
+
+uk: Стирання без відновлення
+es: Borrado sin recuperación
+
+uk: Стирання без відновлення: {}
+es: Borrado sin recuperación: {}
+
+uk: Стерти вільне місце…
+es: Borrar el espacio libre…
+
+uk: Стирання вільного місця
+es: Borrado del espacio libre
+
+uk: Стирання вільного місця: {}
+es: Borrado del espacio libre: {}
+
+uk: Стирання
+es: Borrado
+
+uk: Чекаю на файли від іншої програми…
+es: Esperando los archivos del otro programa…
+
+uk: інша програма
+es: otro programa
+
+uk: Диск:
+es: Unidad:
+
+uk: 1 раз
+es: 1 vez
+
+uk: 3 рази
+es: 3 veces
+
+uk: «Тека» стирає лише те, що лежить тут. Лишаться резервні копії, історія файлів і точки відновлення Windows, копії на інших дисках, мініатюри, індекс пошуку й автозбережені документи. Файл у теці, яку синхронізує хмара, зникне й у хмарі. Назви стертих файлів вона витісняє з журналів диска, це триває кілька секунд; на повільному диску частина назв може ще якийсь час лишатися.
+es: Teka borra solo lo que está aquí. Quedan las copias de seguridad, el historial de archivos y los puntos de restauración de Windows, las copias en otras unidades, las miniaturas, el índice de búsqueda y los documentos autoguardados. Un archivo de una carpeta sincronizada con la nube desaparecerá también de la nube. Teka desplaza los nombres de los archivos borrados de los registros de la unidad, lo que tarda unos segundos; en una unidad lenta algunos nombres pueden permanecer un tiempo.
+
+uk: Вміст буде перезаписано випадковими даними, а файли видалено повз Кошик. Скасувати це не можна, і в Кошику їх не буде.
+es: El contenido se sobrescribirá con datos aleatorios y los archivos se eliminarán. No se puede deshacer, y no estarán en la Papelera.
+
+uk: Диск {} · вільно {}
+es: Unidad {} · {} libres
+
+uk: Для сучасних дисків досить одного разу. Три рази тривають утричі довше й мають сенс лише для дуже старих дисків або якщо так вимагають правила вашої організації.
+es: Para las unidades modernas basta una vez. Tres veces tarda el triple y solo tiene sentido en unidades muy antiguas o si lo exigen las normas de su organización.
+
+uk: Зупинено: решту файлів не чіпали
+es: Detenido: los demás archivos no se han tocado
+
+uk: Перезаписати:
+es: Sobrescribir:
+
+uk: Почати
+es: Empezar
+
+uk: Рахую файли…
+es: Contando los archivos…
+
+uk: Розумію, що відновити файли буде неможливо
+es: Entiendo que los archivos no se podrán recuperar
+
+uk: Стерти
+es: Borrar
+
+uk: Стерти {}?
+es: ¿Borrar {}?
+
+uk: Усе вільне місце буде заповнено випадковими даними й одразу звільнено. Після цього видалені раніше файли зазвичай уже не повернути програмами для відновлення. Ваші файли на диску не зміняться.
+es: Todo el espacio libre se llenará con datos aleatorios y se liberará enseguida. Después, los programas de recuperación normalmente ya no podrán recuperar los archivos eliminados antes. Sus archivos en la unidad no cambian.
+
+uk: Файлів, які лишаться недоторканими: {}. Вони мають інші назви (жорсткі посилання) або їхній вміст лише в хмарі.
+es: Archivos que no se tocarán: {}. Tienen otros nombres (enlaces físicos) o su contenido está solo en la nube.
+
+uk: Файлів: {}, разом {}
+es: Archivos: {}, {} en total
+
+uk: Це може тривати годинами. Наприкінці на диску до пів хвилини не буде вільного місця, тож не зберігайте в цей час нічого важливого.
+es: Puede tardar horas. Al final, la unidad se queda hasta medio minuto sin espacio libre, así que no guarde nada importante en ese momento.
+
+uk: вміст файлу лише в хмарі, стирати на диску нічого
+es: el contenido del archivo está solo en la nube, no hay nada que borrar en la unidad
+
+uk: вільне місце
+es: espacio libre
+
+uk: файл має інші назви (жорсткі посилання), і вони теж утратили б вміст
+es: el archivo tiene otros nombres (enlaces físicos), y también perderían su contenido
+
+uk: Інша програма не віддала файл (код {})
+es: El otro programa no entregó el archivo (código {})
+
+uk: Програма не віддала файлів
+es: El programa no entregó archivos
+
+uk: На SSD це зазвичай зайве й зношує диск: місце видалених файлів він очищає сам.
+es: En un SSD suele ser innecesario y lo desgasta: él mismo limpia el espacio de los archivos eliminados.
+
+uk: Це SSD: місце видалених файлів він очищає сам, тож відновити їх і так дуже важко. Перезапис додає небагато, а найкраще захищає шифрування всього диска (BitLocker).
+es: Es un SSD: él mismo limpia el espacio de los archivos eliminados, así que ya es muy difícil recuperarlos. Sobrescribir añade poco; lo que mejor protege es cifrar toda la unidad (BitLocker).
+
+uk: Схоже, це флешка або карта пам'яті. Програми для відновлення нічого не знайдуть, але рештки даних можуть лишитися в самій мікросхемі: дістати їх можна лише в лабораторії.
+es: Parece una memoria USB o una tarjeta de memoria. Los programas de recuperación no encontrarán nada, pero en el propio chip pueden quedar restos de datos que solo un laboratorio puede extraer.
+
+uk: Потрібен дозвіл адміністратора (запит Windows було відхилено).
+es: Se necesitan permisos de administrador (se rechazó la solicitud de Windows).
+
+uk: старі місця стиснених файлів
+es: lugares antiguos de archivos comprimidos
+
+uk: назви в журналі диска
+es: nombres en el registro de la unidad
+
+uk: Файли стерто, але старий вміст стиснених міг лишитися на диску ({}). Зітріть ще й вільне місце.
+es: Los archivos se han borrado, pero el contenido antiguo de los comprimidos puede seguir en la unidad ({}). Borre también el espacio libre.
+
+uk: код {}
+es: código {}
+
+uk: Стерти й старі місця стиснених файлів: {}
+es: Borrar también los lugares antiguos de archivos comprimidos: {}
+
+uk: Новий вміст файлу, стисненого Windows, записується в інше місце диска, а старий лишається там, де був. Щоб перезаписати й те місце, потрібні права адміністратора: Windows про них запитає.
+es: El contenido nuevo de un archivo comprimido por Windows va a otro lugar de la unidad y el antiguo se queda donde estaba. Para sobrescribir también ese lugar se necesitan permisos de administrador: Windows los pedirá.
+
+uk: Архів пошкоджено
+es: El archivo comprimido está dañado
+
+uk: Не вдалося записати розпаковані файли
+es: No se pudieron escribir los archivos extraídos
+
+uk: Планувальник завдань Windows відмовив (код {})
+es: El Programador de tareas de Windows lo rechazó (código {})
+
+uk: Інша програма зайнята й не відповідає
+es: Otro programa está ocupado y no responde
+
+uk: Інша програма несподівано завершилася
+es: Otro programa se cerró inesperadamente
+
+uk: Внутрішня помилка програми
+es: Error interno del programa
+
+uk: Відкрито забагато файлів
+es: Hay demasiados archivos abiertos
+
+uk: Диск або тека пошкоджені: перевірте диск засобами Windows
+es: La unidad o la carpeta está dañada: compruebe la unidad con las herramientas de Windows
+
+uk: Диск не знайдено
+es: No se encontró la unidad
+
+uk: Захист Windows заблокував файл: у ньому може бути вірус
+es: Seguridad de Windows bloqueó el archivo: puede contener un virus
+
+uk: Не вистачає пам'яті
+es: No hay memoria suficiente
+
+uk: Немає програми, яка відкриває такі файли
+es: No hay ningún programa que abra estos archivos
+
+uk: Неправильний пароль
+es: Contraseña incorrecta
+
+uk: Неправильні дані
+es: Datos incorrectos
+
+uk: Помилка Windows {}
+es: Error de Windows {}
+
+uk: Помилка читання чи запису
+es: Error de lectura o escritura
+
+uk: Посилання пошкоджене
+es: El enlace está dañado
+
+uk: Потрібної частини Windows немає на цьому комп'ютері
+es: Falta en este equipo el componente necesario de Windows
+
+uk: Потрібні права адміністратора
+es: Se necesitan permisos de administrador
+
+uk: Пристрій відключено
+es: El dispositivo se ha desconectado
+
+uk: Сервер і «Тека» не мають спільного способу шифрування
+es: El servidor y Teka no tienen un cifrado en común
+
+uk: Файл завеликий для цього диска
+es: El archivo es demasiado grande para esta unidad
+
+uk: Файл зайнятий або саме видаляється
+es: El archivo está ocupado o se está eliminando
+
+uk: Файл зашифровано Windows, відкрити його не вдалося
+es: Windows cifró el archivo y no se pudo abrir
+
+uk: Файл обірвано на середині
+es: El archivo se corta a la mitad
+
+uk: Хмарне сховище не віддало файл
+es: El almacenamiento en la nube no entregó el archivo
+
+uk: Це не тека
+es: No es una carpeta
+
+uk: Цей вид архіву не підтримується
+es: Este tipo de archivo comprimido no es compatible
+
+uk: Цей диск, сервер або файл такого не підтримує
+es: Esta unidad, servidor o archivo no lo admite
+
+uk: Ця програма не працює на вашій версії Windows
+es: Este programa no funciona en su versión de Windows
+
+uk: Час очікування вичерпано
+es: Se agotó el tiempo de espera
+
+uk: немає властивості «{}»
+es: no existe la propiedad «{}»
+
+uk: немає змінної «{}»
+es: no existe la variable «{}»
+
+uk: немає функції «{}» для таких аргументів
+es: no existe la función «{}» para esos argumentos
+
+uk: неправильний тип значення
+es: tipo de valor incorrecto
+
+uk: помилка в обчисленні
+es: error en el cálculo
+
+uk: помилка в рядку {}, символ {}
+es: error en la línea {}, carácter {}
+
+uk: помилка в сценарії
+es: error en el script
+
+uk: помилка з'єднання {}
+es: error de conexión {}
+
+uk: рядок {}, символ {}: {}
+es: línea {}, carácter {}: {}
+
+uk: рядок {}: {}
+es: línea {}: {}
+
+uk: сервер відповів помилкою {}
+es: el servidor respondió con el error {}
+
+uk: синтаксична помилка
+es: error de sintaxis
+
+uk: сценарій працює надто довго або займає забагато пам'яті
+es: el script tarda demasiado o usa demasiada memoria
+
+uk: такого елемента немає
+es: no existe ese elemento
+
+uk: сервер відповів: «{}»
+es: el servidor respondió: «{}»
+
+uk: {}: вхід скасовано ({})
+es: {}: inicio de sesión cancelado ({})
+
+uk: Не вдалося створити з'єднання тек (junction)
+es: No se pudo crear la unión de carpetas (junction)
+
+uk: Назва діаграми
+es: Título del gráfico
+
+uk: Показано не все
+es: No se muestra todo
+
+uk: • Діаграми нових видів (карта, водоспад, дерево) позначено рамкою.
+es: • Los gráficos de tipos nuevos (mapa, cascada, rectángulos) se sustituyen por un marco.
+
+uk: • Об'ємні діаграми намальовано плоскими.
+es: • Los gráficos 3D se dibujan planos.
+
+uk: • Деякі правила умовного форматування «Тека» не розуміє: їхніх кольорів тут немає.
+es: • Teka no entiende algunas reglas de formato condicional: aquí faltan sus colores.
+
+uk: • Кнопок, зрізів та інших елементів керування не показано.
+es: • Los botones, segmentaciones y otros controles no se muestran.
+
+uk: • Фігур, стрілок і ліній не показано.
+es: • Las formas, flechas y líneas no se muestran.
+
+uk: • Діаграми та схеми позначено рамкою.
+es: • Los gráficos y diagramas se sustituyen por un marco.
+
+uk: • Верхніх і нижніх колонтитулів не показано.
+es: • Los encabezados y pies de página no se muestran.
+
+uk: Windows не дала зашифрувати чи розшифрувати копію
+es: Windows no pudo cifrar o descifrar la copia
+
+uk: Неправильний пароль, або файл копії змінено чи пошкоджено
+es: La contraseña es incorrecta o el archivo de la copia se ha modificado o dañado
+
+uk: Цю копію зроблено новішою версією «Теки»
+es: Esta copia se hizo con una versión más reciente de Teka
+
+uk: Збережений пароль копій на цьому ПК не читається. Задайте його знову: Налаштування → Система → Скидання й резервна копія.
+es: La contraseña guardada de las copias no se puede leer en este PC. Establézcala de nuevo: Configuración → Sistema → Restablecer y copia de seguridad.
+
+uk: Пароль ще раз
+es: Repita la contraseña
+
+uk: Паролі різні.
+es: Las contraseñas no coinciden.
+
+uk: Закороткий пароль можна підібрати. Краще кілька слів.
+es: Una contraseña corta se puede adivinar. Es mejor usar varias palabras.
+
+uk: Запишіть пароль: без нього копію не відновити, і скинути його не можна.
+es: Anote la contraseña: sin ella no se puede restaurar la copia, y no se puede restablecer.
+
+uk: Зашифрувати паролем
+es: Cifrar con contraseña
+
+uk: Копію не прочитає ніхто, хто не знає пароля: ні в хмарній теці, ні на загубленій флешці. Назву файлу, опис і перелік розділів видно й без пароля.\nСам teka.json, з яким «Тека» працює на цьому ПК, не шифрується.
+es: Sin la contraseña nadie puede leer la copia: ni en una carpeta en la nube ni en una memoria USB perdida. El nombre del archivo, la descripción y la lista de secciones se ven también sin ella.\nEl teka.json que Teka usa en este PC no se cifra.
+
+uk: Паролем, який задано в налаштуваннях для автоматичних копій.
+es: Con la contraseña establecida en los ajustes para las copias automáticas.
+
+uk: Пароля немає
+es: No hay contraseña
+
+uk: Пароль (порожньо — з налаштувань)
+es: Contraseña (vacío: la de los ajustes)
+
+uk: Пароль копії
+es: Contraseña de la copia
+
+uk: Шифрування копій
+es: Cifrado de las copias
+
+uk: Пароль дістають автоматичні копії, кнопка «Зберегти резервну копію» вище й копія, яку «Тека» робить перед відновленням чи скиданням. На цьому ПК він зберігається зашифрованим засобами Windows, тож вводити його щоразу не треба; на іншому ПК, після перевстановлення Windows або в разі втрати пароля прочитати його звідси не вдасться.
+es: La contraseña se usa en las copias automáticas, en el botón «Guardar copia de seguridad» de arriba y en la copia que Teka hace antes de restaurar o restablecer. En este PC Windows la guarda cifrada, así que no hay que escribirla cada vez; en otro PC, tras reinstalar Windows o si la olvida, no se puede leer desde aquí.
+
+uk: Увімкнено: нові копії зашифровано вашим паролем.
+es: Activado: las copias nuevas se cifran con su contraseña.
+
+uk: Вимкнено: копії може прочитати кожен, хто має доступ до їхньої теки.
+es: Desactivado: cualquiera con acceso a su carpeta puede leer las copias.
+
+uk: Шифрувати цим паролем
+es: Cifrar con esta contraseña
+
+uk: Змінити пароль…
+es: Cambiar la contraseña…
+
+uk: Задати пароль…
+es: Establecer una contraseña…
+
+uk: Вимкнути шифрування
+es: Desactivar el cifrado
+
+uk: Пароль задано.
+es: La contraseña está establecida.
+
+uk: Пароль
+es: Contraseña
+
+uk: Показати
+es: Mostrar
+
+uk: Для всіх користувачів виберіть теку в Program Files: там програму не змінить ніхто без прав адміністратора.
+es: Para todos los usuarios, elija una carpeta en Program Files: allí nadie puede modificar el programa sin permisos de administrador.
+
+uk: Не вдалося встановити «Теку» для всіх користувачів.
+es: No se pudo instalar Teka para todos los usuarios.
+
+uk: Для всіх користувачів цього комп'ютера
+es: Para todos los usuarios de este equipo
+
+uk: Ярлики й запис у «Встановлених програмах» будуть спільні, а налаштування — у кожного свої. Мова, фоновий режим і автозапуск, вибрані тут, стосуються лише вас: інші виберуть своє.\nОновити чи видалити таку «Теку» можна лише з дозволом адміністратора.
+es: Los accesos directos y la entrada en «Aplicaciones instaladas» son comunes, pero cada uno tiene sus propios ajustes. El idioma, el modo en segundo plano y el inicio automático elegidos aquí son solo suyos: los demás elegirán los suyos.\nEsta instalación de Teka solo se puede actualizar o desinstalar con permiso de un administrador.
+
+uk: Видалити «Теку» для всіх користувачів цього комп'ютера?\nНалаштування інших користувачів лишаться.
+es: ¿Desinstalar Teka para todos los usuarios de este equipo?\nLos ajustes de los demás usuarios se conservan.
+
+uk: Не вдалося перевірити зашифровану копію — стару лишено як є.
+es: No se pudo comprobar la copia cifrada: la anterior se deja como está.
+
+uk: Зашифровано копій: {n}
+es: Copias cifradas: {n}
+
+uk: У теці ще є копії без пароля, їх прочитає кожен: {}
+es: En la carpeta quedan copias sin contraseña que cualquiera puede leer: {}
+
+uk: Зашифрувати і їх
+es: Cifrarlas también
+
+uk: Тим самим паролем. Відкритий вміст буде перезаписано.\nЯкщо тека копій у хмарі, попередні версії файлів могли лишитися там: видаліть їх на сайті сховища.
+es: Con la misma contraseña. El contenido abierto se sobrescribe.\nSi la carpeta de copias está en la nube, allí pueden quedar versiones anteriores de los archivos: elimínelas en el sitio web del almacenamiento.
+
+uk: Ця копія без пароля: її міг змінити кожен, хто має доступ до теки копій. Відновлюйте, лише якщо зробили її самі.
+es: Esta copia no tiene contraseña: cualquiera con acceso a la carpeta de copias pudo modificarla. Restáurela solo si la hizo usted.
+
+uk: Налаштування на флешці не шифруються, хоч для копій і задано пароль.
+es: Los ajustes de la memoria USB no se cifran, aunque las copias tengan contraseña.
+
+uk: Меню Windows у кольорах теми
+es: Menús de Windows con los colores del tema
+
+uk: Меню правої кнопки у списку файлів і меню значка біля годинника малює сама Windows — сірими або світлими. З цією галочкою вони мають ті самі кольори, що й меню «Теки». У власній темі їхнє тло — «Тло діалогів і меню».
+es: El menú del botón derecho en la lista de archivos y el menú del icono junto al reloj los dibuja el propio Windows, en gris o en blanco. Con esta casilla marcada tienen los mismos colores que los menús de Teka. En un tema propio su fondo es «Fondo de diálogos y menús».
+
+uk: Невідомо, на чому лежать ці файли: Windows не каже. Програми для відновлення нічого не знайдуть, але якщо це SSD або флешка, рештки даних можуть лишитися в самій мікросхемі.
+es: Windows no indica en qué tipo de unidad están estos archivos. Los programas de recuperación no encontrarán nada, pero en un SSD o una memoria USB pueden quedar restos de datos en el propio chip.
+
+uk: Файли лежать на іншому комп'ютері. «Тека» перезапише їхній вміст, але сервер може зберігати старі версії або записати нові дані в інше місце: цього звідси не видно.
+es: Estos archivos están en otro equipo. Teka sobrescribe su contenido, pero el servidor puede conservar versiones anteriores o escribir los datos nuevos en otro lugar: desde aquí no se puede ver.
+
+uk: рядок
+es: línea
+
+uk: рядки
+es: líneas
+
+uk: рядків
+es: líneas
+
+uk: Спершу закінчіть або скасуйте те, що зараз триває
+es: Primero termine o cancele lo que está en curso
+
+uk: Готово: {}
+es: Listo: {}
+
+uk: Синхронізація «{}» і «{}»: {}
+es: Sincronización de «{}» y «{}»: {}
+
+uk: У Кошик піде {what}:
+es: A la Papelera: {what}
+
+uk: Синхронізувати
+es: Sincronizar
+
+uk: Синхронізація
+es: Sincronización
+
+uk: Немає операції, яку можна скасувати
+es: No hay nada que deshacer
+
+uk: Значок стану поставлено. Його видно у стовпці «Стан»: правий клік по заголовку → Стовпці → Загальні
+es: El icono de estado está puesto. Se ve en la columna «Estado»: clic derecho en el encabezado → Columnas → General
+
+uk: Відтоді змінено: {}. Скасування прибере їх у Кошик разом зі змінами.
+es: Modificados desde entonces: {}. Al deshacer irán a la Papelera junto con los cambios.
+
+uk: Прибрати в Кошик
+es: Mover a la Papelera
+
+uk: Залишити
+es: Conservar
+
+uk: Кнопці «{}» не вказано, що запускати: Налаштування → Додатково → Власні кнопки й сценарії
+es: El botón «{}» no tiene nada que ejecutar: Configuración → Avanzado → Botones propios y scripts
+
+uk: У фільтрі «{}» є порожня умова: вкажіть, що шукати
+es: El filtro «{}» tiene una condición vacía: indique qué buscar
+
+uk: Файл налаштувань пошкоджено, прочитати його не вдалося. Його збережено поруч як teka-broken-….json. Повернути налаштування можна з резервної копії.
+es: El archivo de configuración está dañado y no se pudo leer. Se conserva al lado como teka-broken-….json. La configuración se puede recuperar de una copia de seguridad.
+
+uk: Не всі налаштування вдалося прочитати, ці стали типовими: {}. Старий файл збережено поруч як teka-broken-….json.
+es: No se pudo leer toda la configuración, estos valores vuelven a ser los predeterminados: {}. El archivo anterior se conserva al lado como teka-broken-….json.
+
+uk: Резервні копії…
+es: Copias de seguridad…
+
+uk: Відновлено з Кошика: {}
+es: Restaurado de la Papelera: {}
+
+uk: Перемістити локальні файли навіть на інший диск (Ctrl — копіювати)
+es: Mover archivos locales incluso a otra unidad (Ctrl para copiar)
+
+uk: Старих версій замінених файлів немає: Кошик їх не прийняв ({})
+es: No hay versiones antiguas de los archivos reemplazados: la Papelera no los aceptó ({})
+
+uk: Після заміни наявний файл не повернути: тут немає Кошика.
+es: Una vez reemplazado, el archivo existente no se podrá recuperar: aquí no hay Papelera.
+
+uk: Після заміни наявний файл не повернути: він не вміщається в Кошик.
+es: Una vez reemplazado, el archivo existente no se podrá recuperar: no cabe en la Papelera.
+
+uk: На сервері Кошика немає: старі файли повернути не вийде.
+es: En un servidor no hay Papelera: los archivos antiguos no se podrán recuperar.
+
+uk: Повернути не вийде, бо Кошик їх не прийме: {}
+es: No se podrán recuperar, la Papelera no los acepta: {}
+
+uk: Зникне назавжди, бо Кошик не прийме: {}
+es: Desaparecerá para siempre, la Papelera no lo acepta: {}
+
+uk: У Кошик піде ще {}
+es: Además, a la Papelera: {}
+
+uk: Кошик не прийме {}: видалити назавжди?\nЦе не можна відмінити.
+es: La Papelera no acepta {}: ¿eliminar permanentemente?\nEsto no se puede deshacer.
+
+uk: Відтоді змінено: {}
+es: Modificados desde entonces: {}
+
+uk: Посилання на теку
+es: Enlace a una carpeta
+
+uk: Посилання на файл
+es: Enlace a un archivo
+
+uk: Посилання зникне, а те, на що воно вказує, лишиться.
+es: El enlace desaparece; aquello a lo que apunta se conserva.
+
+uk: Після зміни розширення файл може не відкриватися.\nПерейменувати «{}» на «{}»?
+es: Con otra extensión es posible que el archivo ya no se abra.\n¿Cambiar el nombre de «{}» a «{}»?
+
+uk: Відновити з Кошика
+es: Restaurar de la Papelera
+
+uk: «{}»: тут уже є тека з такою назвою
+es: «{}»: aquí ya hay una carpeta con este nombre
+
+uk: «{}»: посилання на теку можна лише скопіювати на інший диск, не перемістити
+es: «{}»: un enlace a una carpeta solo se puede copiar a otra unidad, no mover
+
+uk: Видалено назавжди {}
+es: Eliminado permanentemente: {}
+
+uk: Не видалено, бо файл змінився, зайнятий або іншої копії вже немає: {}
+es: No eliminado: el archivo ha cambiado, está en uso o ya no existe la otra copia: {}
+
+uk: Дублікати: {}
+es: Duplicados: {}
+
+uk: Пропущено, бо змінилося після порівняння: {}
+es: Omitido, ha cambiado después de la comparación: {}
+
+uk: Не видалено: {}
+es: No eliminado: {}
+
+uk: Не вдалося видалити
+es: No se pudo eliminar
+
+uk: Закрийте програму, що тримає файл, і натисніть «Повторити».
+es: Cierre el programa que usa el archivo y pulse «Reintentar».
+
+uk: Порівняно лише за назвою: вміст цих файлів може відрізнятися.
+es: Comparados solo por nombre: el contenido de estos archivos puede ser distinto.
+
+uk: Видалено назавжди, повернути не можна: {}
+es: Eliminado permanentemente, no se puede recuperar: {}
+
+uk: скопійовано, але оригінал теж лишився, видалити його не вдалося: {}
+es: copiado, pero el original también sigue ahí, no se pudo eliminar: {}
+
+uk: Другу копію залишено, бо вона вже не така, як оригінал, або зайнята: {}
+es: Se ha dejado la segunda copia porque ya no es igual que el original o está en uso: {}
+
+uk: Це останній примірник, бо оригіналу вже немає або він тепер інший: {}
+es: Es el último ejemplar, porque el original ya no existe o ahora es distinto: {}
+
+uk: Бракує частини «{}»
+es: Falta la parte «{}»
+
+uk: Перевірено не все: файлів дуже багато або диск відповідає повільно. Серед них можуть бути змінені файли й останні примірники.
+es: No se ha comprobado todo: hay muchísimos archivos o la unidad responde despacio. Entre ellos puede haber archivos modificados y últimos ejemplares.
+
+uk: Кошик може не прийняти цих файлів, тоді вони зникнуть назавжди.
+es: Puede que la Papelera no acepte estos archivos; entonces desaparecerán para siempre.
+
+uk: Там є файли, яких порівняння не показує (приховані або поза фільтром), вони зникнуть теж: {}
+es: Contiene archivos que la comparación no muestra (ocultos o fuera del filtro); también desaparecerán: {}
+
+uk: Наявний файл щойно перенесено цією ж дією, іншого примірника немає. Щоб не втратити його, виберіть «Зберегти обидва».
+es: El archivo existente acaba de moverse aquí con esta misma acción y no hay otro ejemplar. Para no perderlo, elija «Conservar ambos».
+
+uk: Тип, дата й інші стовпці того самого кольору, що й назви
+es: Tipo, fecha y las demás columnas del mismo color que los nombres
+
+uk: Частина «{}» має інший розмір, ніж «{}»: можливо, вона неповна.
+es: La parte «{}» tiene otro tamaño que «{}»: puede que esté incompleta.
+
+uk: Остання частина «{}» більша за інші: можливо, інші неповні.
+es: La última parte «{}» es mayor que las demás: puede que estas estén incompletas.
+
+uk: Усі частини однакового розміру, а остання зазвичай менша: можливо, бракує «{}».
+es: Todas las partes tienen el mismo tamaño y la última suele ser menor: puede que falte «{}».
+
+uk: Об'єднати все одно?
+es: ¿Unir de todos modos?
+
+uk: Об'єднати
+es: Unir
+
+uk: Дізнаюся, яка програма тримає файл…
+es: Averiguando qué programa tiene abierto el archivo…
+
+uk: Файл уже вільний. Натисніть «Повторити».
+es: El archivo ya está libre. Pulse «Reintentar».
+
+uk: Windows не каже, яка програма тримає файл. Можливо, він відкритий на іншому комп'ютері.
+es: Windows no indica qué programa tiene abierto el archivo. Puede que esté abierto en otro equipo.
+
+uk: Завершити «{}»? Усе, що в цій програмі не збережено, пропаде.
+es: ¿Finalizar «{}»? Se perderá todo lo que no se haya guardado en este programa.
+
+uk: Завершити програму
+es: Finalizar el programa
+
+uk: Не завершувати
+es: No finalizar
+
+uk: Не вдалося завершити «{}»: {}
+es: No se pudo finalizar «{}»: {}
+
+uk: Файл тримає:
+es: El archivo está abierto en:
+
+uk: Це сама «Тека»: закрийте перегляд цього файлу.
+es: Es la propia Teka: cierre la vista de este archivo.
+
+uk: Закрийте його вікно з цим файлом.
+es: Cierre su ventana con este archivo.
+
+uk: Служба Windows: «Тека» її не чіпає.
+es: Un servicio de Windows: Teka no lo toca.
+
+uk: Частина Windows: «Тека» її не чіпає.
+es: Una parte de Windows: Teka no la toca.
+
+uk: Завершити…
+es: Finalizar…
+
+uk: Припинити програму негайно, без збереження
+es: Detener el programa de inmediato, sin guardar
+
+uk: Попросити програму закрити всі її вікна: про незбережене вона запитає сама
+es: Pedir al programa que cierre todas sus ventanas: él mismo preguntará por lo no guardado
+
+uk: Не вдалося закрити «{}»: {}
+es: No se pudo cerrar «{}»: {}
+
+uk: «{}» ще не закрилася: можливо, вона питає про незбережене.
+es: «{}» aún no se ha cerrado: puede que esté preguntando por lo no guardado.
+
+uk: Не вдалося перейменувати
+es: No se pudo cambiar el nombre
+
+uk: «{}» відкрито в іншій програмі
+es: «{}» está abierto en otro programa
+
+uk: Теку тримає програма, що в ній працює, наприклад термінал чи редактор. Windows не каже, яка саме: закрийте її й натисніть «Повторити».
+es: La carpeta la retiene un programa que trabaja en ella, por ejemplo un terminal o un editor. Windows no indica cuál: ciérrelo y pulse «Reintentar».
+
+uk: Тека використовується іншою програмою
+es: La carpeta está en uso por otro programa
+
+uk: файл з'явився після вашої згоди, тож його не чіпали
+es: el archivo apareció después de su confirmación, así que no se tocó
+
+uk: файл змінився після вашої згоди, тож його не чіпали
+es: el archivo cambió después de su confirmación, así que no se tocó
+
+uk: не вдалося дізнатися, де він лежав
+es: no se pudo averiguar dónde estaba
+
+uk: частину місць перезаписати не вдалося
+es: no se pudo sobrescribir una parte de los lugares
+
+uk: перезапис ще триває
+es: la sobrescritura aún continúa
+
+uk: щоб перезаписати стиснений файл, потрібно ще {} вільного місця; файл не чіпали
+es: para sobrescribir un archivo comprimido hacen falta {} más de espacio libre; el archivo no se tocó
+
+uk: Вільне місце перезаписано, але сліди дрібних видалених файлів могли лишитися ({}).
+es: Se sobrescribió el espacio libre, pero pueden quedar rastros de archivos pequeños eliminados ({}).
+
+uk: Windows не каже розміру таблиці файлів
+es: Windows no indica el tamaño de la tabla de archivos
+
+uk: дрібні видалені файли: {}
+es: archivos pequeños eliminados: {}
+
+uk: Word та інші програми часто зберігають документ новим файлом, а старий видаляють. Щоб зникли й попередні версії, зітріть потім ще й вільне місце диска.
+es: Word y otros programas suelen guardar un documento como archivo nuevo y eliminar el antiguo. Para que desaparezcan también las versiones anteriores, borre después el espacio libre de la unidad.
+
+uk: Файли лежать у теці OneDrive: вони зникнуть також у хмарі й на інших ваших пристроях, а в кошику OneDrive може лишитися копія.
+es: Los archivos están en la carpeta de OneDrive: desaparecerán también de la nube y de sus otros dispositivos, y puede quedar una copia en la papelera de OneDrive.
+
+uk: На диску ReFS новий вміст записується в інше місце, тож старий може лишитися. Зітріть потім ще й вільне місце диска.
+es: En una unidad ReFS el contenido nuevo se escribe en otro lugar, así que el antiguo puede quedar. Borre después el espacio libre de la unidad.
+
+uk: Не вдалося прочитати: {}. Цього не буде стерто.
+es: No se pudo leer: {}. Esto no se borrará.
+
+uk: частину місця Windows тримає для себе
+es: Windows se reserva una parte del espacio
+
+uk: файл стерто, але за його кінцем могли лишитися старіші дані; зітріть ще й вільне місце
+es: el archivo se borró, pero tras su final pueden quedar datos más antiguos; borre también el espacio libre
+
+uk: Дотираю поточний файл…
+es: Terminando el archivo actual…
+
+uk: Зупиняю…
+es: Deteniendo…
+
+uk: Закрити «Теку»
+es: Cerrar Teka
+
+uk: Не закривати
+es: No cerrar
+
+uk: Ще триває: {}.\nЯкщо закрити «Теку» зараз, робота зупиниться на півдорозі: файли, до яких не дійшла черга, лишаться як є.
+es: Aún en curso: {}.\nSi cierra Teka ahora, el trabajo se detendrá a medias: los archivos a los que no llegó el turno quedarán como están.

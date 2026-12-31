@@ -95,11 +95,11 @@ impl App {
             }
         }
         self.text_focus |= tf;
-        if tf && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if tf && esc_closes(ctx) {
             out = Some(FindOut::Close);
         }
         match jout {
-            Some(JobsOut::Undo(i)) => self.jobs.undo(i),
+            Some(JobsOut::Undo(i)) => self.undo_entry(i, false),
             Some(JobsOut::Status(m)) => self.status(m),
             None => {}
         }
@@ -199,6 +199,8 @@ impl App {
             let fmt = search_format(self.formats.default.clone());
             let mut tab = Tab::new(loc, fmt);
             tab.fmt_pending = false;
+            // from the results to a folder: the columns of that tab, not those of a search
+            tab.sticky = self.panes[target].tab().sticky.clone();
             let pane = &mut self.panes[target];
             pane.tabs.push(tab);
             pane.active = pane.tabs.len() - 1;

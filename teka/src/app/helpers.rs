@@ -114,11 +114,46 @@ impl App {
         }
     }
 
+    /// `rename_one` for a name typed by hand: another extension is asked about first, the file may no longer open.
+    pub(super) fn rename_asked(&mut self, path: PathBuf, text: String) -> bool {
+        let ext = |n: &str| Path::new(n).extension().map(|e| e.to_string_lossy().to_lowercase());
+        let old = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let t = text.trim();
+        let bad = t.is_empty() || t.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
+        if bad || ext(&old).is_none() || ext(&old) == ext(t) || path.is_dir() {
+            return self.rename_typed(path, text);
+        }
+        let text = crate::tr!("Після зміни розширення файл може не відкриватися.\nПерейменувати «{}» на «{}»?", old, t);
+        self.dialog = Some(Dialog::Confirm { title: crate::i18n::t("Перейменувати").into(), text, danger: false, then: ConfirmThen::Rename(path, t.to_string()) });
+        true
+    }
+
+    /// `rename_one`; a file in use gets a window that names the program. Not for scripts: these go on without questions.
+    pub(super) fn rename_typed(&mut self, path: PathBuf, text: String) -> bool {
+        let local = !crate::ftp::is_ftp_path(&path);
+        let before = self.status.take();
+        let name = text.trim().to_string();
+        let ok = self.rename_one(path.clone(), text);
+        let bad = name.is_empty() || name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
+        if !ok && local && !bad && !path.with_file_name(&name).exists() && self.ask_busy(path, name) {
+            self.status = before; // the window says it
+            return true;
+        }
+        ok
+    }
+
     pub(super) fn rename_one(&mut self, path: PathBuf, text: String) -> bool {
         let t = text.trim().to_string();
         if crate::ftp::is_ftp_path(&path) {
             if t.is_empty() || t.contains(['/', '\\']) {
                 self.status(crate::i18n::t("Невірна назва"));
+                return false;
+            }
+            // FTP servers replace a file with this name without a word
+            let full = path.to_string_lossy().into_owned();
+            let (dir, old) = full.rsplit_once('/').unwrap_or((full.as_str(), ""));
+            if t != old && !self.taken(std::slice::from_ref(&PathBuf::from(&t)), Path::new(dir)).is_empty() {
+                self.status(crate::tr!("«{}» уже існує", t));
                 return false;
             }
             self.jobs.submit_net(crate::tr!("Перейменування на сервері → «{t}»", t), move || crate::ftp::rename(&path, &t).map(|_| None));
@@ -133,15 +168,31 @@ impl App {
         if new == path {
             return true;
         }
-        match std::fs::rename(&path, &new) {
+        let path_was = path.clone();
+        match win::rename_new(&path, &new) {
             Ok(()) => {
                 self.jobs.record(crate::tr!("Перейменування «{old_name}» → «{t}»", old_name, t), Some(Undo::Rename(vec![(new.clone(), path)])));
+                self.follow_rename(&path_was, &new);
                 self.select_new(new);
                 true
             }
             Err(e) => {
-                self.status(crate::tr!("Не вдалося перейменувати: {}", io_err(&e)));
+                self.status(if e.raw_os_error() == Some(183) { crate::tr!("«{}» уже існує", t) } else { crate::tr!("Не вдалося перейменувати: {}", io_err(&e)) });
                 false
+            }
+        }
+    }
+
+    /// Tabs that stand in a renamed folder or inside it go on under the new name (until 0.54 they said “Could not open the
+    /// folder”).
+    fn follow_rename(&mut self, old: &Path, new: &Path) {
+        for p in all_panes!(self) {
+            for t in &mut p.tabs {
+                let Loc::Dir(d) = &t.loc else { continue };
+                if let Ok(rest) = d.strip_prefix(old) {
+                    t.loc = Loc::Dir(if rest.as_os_str().is_empty() { new.to_path_buf() } else { new.join(rest) });
+                    t.loaded = false;
+                }
             }
         }
     }

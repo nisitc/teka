@@ -16,20 +16,20 @@ use crate::win;
 
 /// Default colour labels (index + 1 is stored in the settings; 0 — no label). The current ones (with own names and
 /// colours) are `labels()`.
-pub const LABELS: [(&str, Color32); 7] = [
-    ("Червона", Color32::from_rgb(235, 80, 80)),
-    ("Помаранчева", Color32::from_rgb(245, 150, 60)),
-    ("Жовта", Color32::from_rgb(235, 205, 60)),
-    ("Зелена", Color32::from_rgb(90, 195, 100)),
-    ("Синя", Color32::from_rgb(70, 150, 240)),
-    ("Фіолетова", Color32::from_rgb(170, 110, 230)),
-    ("Сіра", Color32::from_rgb(150, 150, 150)),
+pub const LABELS: [(crate::i18n::TextKey, Color32); 7] = [
+    (k!("Червона"), Color32::from_rgb(235, 80, 80)),
+    (k!("Помаранчева"), Color32::from_rgb(245, 150, 60)),
+    (k!("Жовта"), Color32::from_rgb(235, 205, 60)),
+    (k!("Зелена"), Color32::from_rgb(90, 195, 100)),
+    (k!("Синя"), Color32::from_rgb(70, 150, 240)),
+    (k!("Фіолетова"), Color32::from_rgb(170, 110, 230)),
+    (k!("Сіра"), Color32::from_rgb(150, 150, 150)),
 ];
 
 /// Own names and colours of labels (“Settings → Label definitions”).
 /// Status icons (in addition to the colour labels): the icon and the name; the number in the database is index + 1.
 /// The first field is the name of an icon of the menu set (`menuicons`), the second one is the name of the status.
-pub const STATUSES: [(&str, &str); 6] = [("flag", "Прапорець"), ("star-filled", "Важливе"), ("check", "Готово"), ("circle-help", "Питання"), ("hourglass", "В роботі"), ("x", "Відхилено")];
+pub const STATUSES: [(&str, crate::i18n::TextKey); 6] = [("flag", k!("Прапорець")), ("star-filled", k!("Важливе")), ("check", k!("Готово")), ("circle-help", k!("Питання")), ("hourglass", k!("В роботі")), ("x", k!("Відхилено"))];
 /// Colours of the status icons (in the same order).
 pub const STATUS_TONES: [crate::menuicons::Tone; 6] = {
     use crate::menuicons::Tone::*;
@@ -44,10 +44,20 @@ pub fn status_icon(s: u8) -> Option<(&'static str, crate::menuicons::Tone)> {
 
 /// Name of a status (empty for 0).
 pub fn status_name(s: u8) -> &'static str {
-    STATUSES.get((s as usize).wrapping_sub(1)).map_or("", |x| x.1)
+    STATUSES.get((s as usize).wrapping_sub(1)).map_or("", |x| x.1.id())
 }
 
-static CUR_LABELS: std::sync::RwLock<[(&'static str, Color32); 7]> = std::sync::RwLock::new(LABELS);
+static CUR_LABELS: std::sync::RwLock<[(&'static str, Color32); 7]> = std::sync::RwLock::new(default_labels());
+
+const fn default_labels() -> [(&'static str, Color32); 7] {
+    let mut v = [("", Color32::BLACK); 7];
+    let mut i = 0;
+    while i < v.len() {
+        v[i] = (LABELS[i].0.id(), LABELS[i].1);
+        i += 1;
+    }
+    v
+}
 
 /// The current labels: name and colour (the defaults unless changed in the settings).
 pub fn labels() -> [(&'static str, Color32); 7] {
@@ -57,9 +67,9 @@ pub fn labels() -> [(&'static str, Color32); 7] {
 /// Apply own definitions (an empty name — the default). The strings are “leaked” on purpose: they change rarely, and
 /// `&'static str` lets all the places that show labels stay as they are.
 pub fn set_labels(defs: &[(String, [u8; 3])]) {
-    let mut v = LABELS;
+    let mut v = default_labels();
     for (i, (n, c)) in defs.iter().enumerate().take(v.len()) {
-        let name: &'static str = if n.trim().is_empty() { LABELS[i].0 } else { Box::leak(n.trim().to_string().into_boxed_str()) };
+        let name: &'static str = if n.trim().is_empty() { LABELS[i].0.id() } else { Box::leak(n.trim().to_string().into_boxed_str()) };
         v[i] = (name, Color32::from_rgb(c[0], c[1], c[2]));
     }
     *CUR_LABELS.write().unwrap() = v;
@@ -68,7 +78,7 @@ pub fn set_labels(defs: &[(String, [u8; 3])]) {
 /// Number of a label by its name (the current or the default one — so that old filters do not break after a
 /// renaming).
 pub fn label_by_name(n: &str) -> Option<usize> {
-    labels().iter().position(|x| x.0 == n).or_else(|| LABELS.iter().position(|x| x.0 == n))
+    labels().iter().position(|x| x.0 == n).or_else(|| LABELS.iter().position(|x| x.0.id() == n))
 }
 
 /// A label in an alternate NTFS stream (`file:teka.label`): it travels with the file when any program renames or
@@ -132,7 +142,7 @@ enum Tri {
     Off,
 }
 
-const ATTRS: [(u32, &str); 4] = [(0x1, "Лише для читання"), (0x2, "Прихований"), (0x4, "Системний"), (0x20, "Архівний")];
+const ATTRS: [(u32, crate::i18n::TextKey); 4] = [(0x1, k!("Лише для читання")), (0x2, k!("Прихований")), (0x4, k!("Системний")), (0x20, k!("Архівний"))];
 
 pub struct AttrDlg {
     pub files: Vec<PathBuf>,
@@ -212,11 +222,13 @@ impl AttrDlg {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) -> Option<DlgOut<AttrPlan>> {
-        ui.label(crate::tr!("Обрано: {}", crate::model::plural(self.files.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"))));
+        ui.label(crate::tr!("Вибрано: {}", crate::model::plural(self.files.len(), crate::i18n::t("об'єкт"), crate::i18n::t("об'єкти"), crate::i18n::t("об'єктів"))));
         ui.add_space(4.0);
+        let was = ui.spacing().clone();
+        crate::app::close_lines(ui);
         for (i, (_, name)) in ATTRS.iter().enumerate() {
             let mut on = self.flags[i] == Tri::On;
-            let b = egui::Checkbox::new(&mut on, crate::i18n::t(name)).indeterminate(self.flags[i] == Tri::Keep);
+            let b = egui::Checkbox::new(&mut on, name.t()).indeterminate(self.flags[i] == Tri::Keep);
             if ui.add(b).on_hover_text(crate::i18n::t("☑ встановити · ☐ зняти · ▬ не змінювати")).clicked() {
                 self.touched[i] = true;
                 self.flags[i] = match self.flags[i] {
@@ -228,6 +240,7 @@ impl AttrDlg {
                 };
             }
         }
+        *ui.spacing_mut() = was;
         ui.separator();
         egui::Grid::new("attr-dates").num_columns(2).show(ui, |ui| {
             ui.checkbox(&mut self.modified.0, crate::i18n::t("Змінено:"));
@@ -376,7 +389,7 @@ pub fn make_links(kind: LinkKind, files: Vec<PathBuf>, dest: PathBuf) -> Result<
 
 // ---------------------------------------------------------------- splitting and joining
 
-const UNITS: [(&str, u64); 3] = [("КБ", 1 << 10), ("МБ", 1 << 20), ("ГБ", 1 << 30)];
+const UNITS: [(crate::i18n::TextKey, u64); 3] = [(k!("КБ"), 1 << 10), (k!("МБ"), 1 << 20), (k!("ГБ"), 1 << 30)];
 
 pub struct SplitDlg {
     pub file: PathBuf,
@@ -397,16 +410,16 @@ impl SplitDlg {
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Розмір частини:"));
             ui.add(TextEdit::singleline(&mut self.size).desired_width(70.0));
-            egui::ComboBox::from_id_salt("split-unit").width(50.0).selected_text(crate::i18n::t(UNITS[self.unit].0)).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("split-unit").width(50.0).selected_text(UNITS[self.unit].0.t()).show_ui(ui, |ui| {
                 for (i, (n, _)) in UNITS.iter().enumerate() {
-                    ui.selectable_value(&mut self.unit, i, crate::i18n::t(n));
+                    ui.selectable_value(&mut self.unit, i, n.t());
                 }
             });
         });
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Готові розміри:"));
             for (n, v, u) in [(crate::i18n::t("700 МБ (CD)"), "700", 1), (crate::i18n::t("4 ГБ − 1 МБ (FAT32)"), "4095", 1), (crate::i18n::t("25 МБ (пошта)"), "25", 1)] {
-                if ui.small_button(n).clicked() {
+                if ui.button(n).clicked() {
                     self.size = v.into();
                     self.unit = u;
                 }
@@ -414,7 +427,7 @@ impl SplitDlg {
         });
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Куди:"));
-            ui.add(TextEdit::singleline(&mut self.dest).desired_width(420.0));
+            ui.add(TextEdit::singleline(&mut self.dest).desired_width(f32::INFINITY));
         });
         let part = self.size.trim().replace(',', ".").parse::<f64>().ok().map(|v| (v * UNITS[self.unit].1 as f64) as u64);
         if let Some(p) = part.filter(|p| *p > 0) {
@@ -475,7 +488,36 @@ pub fn split_file(file: &Path, part: u64, dest: &Path) -> Result<Option<Undo>, S
         }
         n += 1;
     }
-    Ok(Some(Undo::Recycle(created)))
+    Ok(Undo::made(created, &[file.to_path_buf()]))
+}
+
+/// Looks like a part of a divided file. The item of the menu is there also when a part is missing: it used to vanish, and
+/// nobody was told why (until 0.57).
+pub fn is_part(p: &Path) -> bool {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some((base, num)) = name.rsplit_once('.').filter(|x| !x.0.is_empty() && x.1.len() == 3 && x.1.chars().all(|c| c.is_ascii_digit())) else { return false };
+    let k: usize = num.parse().unwrap_or(0);
+    k == 1 || k > 1 && [1, 2, k - 1, k + 1].into_iter().any(|i| i != k && p.with_file_name(format!("{base}.{i:03}")).is_file())
+}
+
+/// The first part that is not there.
+pub fn missing_part(any: &Path) -> Option<String> {
+    let base = any.file_stem()?.to_string_lossy().into_owned();
+    (1..1000).map(|i| format!("{base}.{i:03}")).find(|n| !any.with_file_name(n).is_file())
+}
+
+/// What speaks against these being all the parts and whole ones: usually all are of one size, only the last one is smaller.
+pub fn join_doubt(parts: &[PathBuf]) -> Option<String> {
+    let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let size: Vec<u64> = parts.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).collect();
+    let (first, last) = (*size.first()?, *size.last()?);
+    if let Some(i) = size[..size.len() - 1].iter().position(|s| *s != first) {
+        return Some(crate::tr!("Частина «{}» має інший розмір, ніж «{}»: можливо, вона неповна.", name(&parts[i]), name(&parts[0])));
+    }
+    if last > first {
+        return Some(crate::tr!("Остання частина «{}» більша за інші: можливо, інші неповні.", name(parts.last()?)));
+    }
+    (last == first).then(|| crate::tr!("Усі частини однакового розміру, а остання зазвичай менша: можливо, бракує «{}».", missing_part(&parts[0]).unwrap_or_default()))
 }
 
 /// Parts for joining: by any part “x.001”/“x.002”… find all of them in order.
@@ -496,12 +538,25 @@ pub fn join_files(parts: &[PathBuf], out: &Path) -> Result<Option<Undo>, String>
     if out.exists() {
         return Err(crate::tr!("«{}» уже існує", out.display()));
     }
-    let mut o = std::fs::File::create(out).map_err(io)?;
-    for p in parts {
-        let mut f = std::fs::File::open(p).map_err(io)?;
-        std::io::copy(&mut f, &mut o).map_err(io)?;
+    // “.001, .002, .004”: without the third one the result would be broken, and “done” was said (until 0.56.5)
+    if let Some((dir, base)) = parts.first().and_then(|p| Some((p.parent()?, p.file_stem()?.to_string_lossy().to_lowercase()))) {
+        let after = crate::model::kids(dir)?.into_iter().any(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n.rsplit_once('.').is_some_and(|(b, x)| b == base && x.len() == 3 && x.parse::<usize>().is_ok_and(|k| k > parts.len()))
+        });
+        if after {
+            return Err(crate::tr!("Бракує частини «{}»", format!("{}.{:03}", parts[0].file_stem().unwrap_or_default().to_string_lossy(), parts.len() + 1)));
+        }
     }
-    Ok(Some(Undo::Recycle(vec![out.to_path_buf()])))
+    let mut o = std::fs::File::create_new(out).map_err(io)?;
+    let done = parts.iter().try_for_each(|p| std::io::copy(&mut std::fs::File::open(p)?, &mut o).map(|_| ()));
+    if let Err(e) = done {
+        // half of a file must not stand there under the name of the whole one
+        drop(o);
+        let _ = std::fs::remove_file(out);
+        return Err(io(e));
+    }
+    Ok(Undo::made(vec![out.to_path_buf()], parts))
 }
 
 // ---------------------------------------------------------------- summary of types and export
@@ -606,6 +661,12 @@ mod tests {
         let out = base.join("зібраний.bin");
         join_files(&parts, &out).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), data);
+        // the second one is missing
+        std::fs::remove_file(&parts[1]).unwrap();
+        std::fs::copy(&parts[0], base.join("великий.bin.002")).unwrap();
+        std::fs::rename(&parts[2], base.join("великий.bin.004")).unwrap();
+        let (p2, _) = join_parts(&parts[0]).unwrap();
+        assert!(p2.len() == 2 && join_files(&p2, &base.join("no.bin")).is_err_and(|e| e.contains(".003")) && !base.join("no.bin").exists());
 
         // attributes and the date with undo
         let t = parse_time("01.02.2020 03:04").unwrap();
@@ -681,5 +742,39 @@ mod label_defs_tests {
         assert_eq!(by_old, Some(6), "старі фільтри з типовою назвою працюють");
         assert_eq!(label_name(1), "Червона");
         assert_eq!(label_name(7), "Сіра");
+    }
+}
+
+#[cfg(test)]
+mod parts_tests {
+    use super::*;
+
+    #[test]
+    fn missing_and_short_parts_are_told() {
+        let d = std::env::temp_dir().join("teka-parts-told");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |k: usize, n: usize| std::fs::write(d.join(format!("a.b.{k:03}")), vec![7u8; n]).unwrap();
+        let p = |k: usize| d.join(format!("a.b.{k:03}"));
+        put(1, 10);
+        assert!(is_part(&p(1)) && join_parts(&p(1)).is_none());
+        assert_eq!(missing_part(&p(1)).as_deref(), Some("a.b.002"));
+        put(2, 10);
+        put(3, 4);
+        let doubt = |k| join_doubt(&join_parts(&p(k)).unwrap().0);
+        assert_eq!(doubt(1), None);
+        put(2, 9);
+        assert!(doubt(3).unwrap().contains("a.b.002"));
+        put(2, 10);
+        std::fs::remove_file(p(3)).unwrap();
+        assert!(doubt(2).unwrap().contains("a.b.003"));
+        std::fs::remove_file(p(1)).unwrap();
+        put(3, 4);
+        assert!(is_part(&p(2)) && join_parts(&p(2)).is_none());
+        assert_eq!(missing_part(&p(2)).as_deref(), Some("a.b.001"));
+        // a name that only looks like it
+        std::fs::write(d.join("photo.123"), "x").unwrap();
+        assert!(!is_part(&d.join("photo.123")));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

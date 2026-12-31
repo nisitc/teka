@@ -3,7 +3,7 @@
 Bug reports, ideas, translations and pull requests are all welcome. English and Ukrainian are both fine.
 
 ## Reporting bugs and suggesting features
-Open an [issue](https://github.com/BaeronGreg/teka/issues/new/choose) and pick a form. Please check first that the problem is still there in the [latest release](https://github.com/BaeronGreg/teka/releases/latest).
+Open an [issue](https://github.com/BaeronGreg/teka/issues/new/choose) and pick a form, or press *Help → Report a problem* in Teka: the versions are filled in for you. Please check first that the problem is still there in the [latest release](https://github.com/BaeronGreg/teka/releases/latest).
 
 Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
@@ -40,7 +40,7 @@ CI runs the same tests for pull requests that change more than documentation.
 1. For a large change, open an issue first so we can agree on the approach.
 2. Keep one topic per pull request.
 3. New behaviour should normally be a setting that is off by default, so that Teka does not change for people who are used to it.
-4. Interface text in the code is Ukrainian and is also the translation key. Wrap it in `t("…")` or `tr!("…")` and add a `uk:`/`en:` pair to `teka/assets/lang/en.txt`. If you do not know Ukrainian, say so in the pull request and we will help with the wording.
+4. Interface text in the code is Ukrainian and is also the translation key. Wrap it in `t("…")` or `tr!("…")` where it is shown, or in `k!("…")` when it is stored in a table or given to a menu or button helper (the compiler will ask for it), and add a `uk:`/`en:` pair to `teka/assets/lang/en.txt`. If you do not know Ukrainian, say so in the pull request and we will help with the wording.
 5. Write code comments in English.
 6. Take colours from `crate::theme::pal()`, so that the dark, light, black and custom themes all work.
 7. Describe what you changed and how you checked it. Add a screenshot if the look changed.
@@ -60,11 +60,11 @@ A debug build has an MCP server that drives a test copy of Teka: it starts the c
 
 The same steps work from the command line: start the exe with the variable `TEKA_TEST_API=1`, then `Teka.exe --do "click:Settings" tree "shot:C:\t.png"`. `TEKA_TEST_AT=x,y` is the place on the screen for second windows.
 
-More steps for windows: `dlg:<name>` opens a dialog that otherwise needs a server, a crash or an update (`App::test_dialog`), `focus` tells what has the keyboard, `xy:<x>,<y>` clicks at a place, `rxy:<x>,<y>` with the right button, `drag:<x>,<y>,<x2>,<y2>` drags. Type into a field in the same `--do` call that opened it: the next call takes the focus away. A test copy cannot use the windows of Windows, so variables answer for them: `TEKA_TEST_PICK=<path>` (what “Browse…” gives), `TEKA_TEST_FREE=<file with a number>` (free space in bytes), `TEKA_TEST_REFUSE=1` (“No” to the question about administrator rights), `TEKA_TEST_LAUNCH=<file>` (programs are written down instead of started).
+More steps for windows: `dlg:<name>` opens a dialog that otherwise needs a server, a crash or an update (`App::test_dialog`), `focus` tells what has the keyboard, `shiftdrag:`/`ctrldrag:<x>,<y>,<x2>,<y2>` drag with a key, `hold:`/`shifthold:`/`ctrlhold:` keep the button down until `drop:<x>,<y>`, `xy:<x>,<y>` clicks at a place, `rxy:<x>,<y>` with the right button, `drag:<x>,<y>,<x2>,<y2>` drags. Type into a field in the same `--do` call that opened it: the next call takes the focus away. A test copy cannot use the windows of Windows, so variables answer for them: `TEKA_TEST_PICK=<path>` (what “Browse…” gives), `TEKA_TEST_FREE=<file with a number>` (free space in bytes), `TEKA_TEST_REFUSE=1` (“No” to the question about administrator rights), `TEKA_TEST_LAUNCH=<file>` (programs are written down instead of started).
 
 The installer can be tried without touching the system: `TEKA_SETUP_TEST=<folder>` keeps its shortcuts there and its registry entry under `Software\TekaTest`.
 
-The copy keeps its settings in `teka.json` beside the exe and does not touch an installed Teka, but **it works on real files**: let it work in a folder made for tests. Menus of the right mouse button, dialogs of Windows and dragging cannot be driven this way.
+The copy keeps its settings in `teka.json` beside the exe and does not touch an installed Teka, but **it works on real files**: let it work in a folder made for tests. Right-click menus drawn by Windows, dialogs of Windows and dragging files out of the window cannot be driven this way.
 
 ## Translations
 Translations live in `teka/assets/lang/<code>.txt`. The “Translations” section of the [README](README.md) explains the format and how to add a language. Corrections to existing translations are welcome too.

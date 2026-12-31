@@ -31,6 +31,8 @@ pub struct Viewer {
     edit: Option<(PathBuf, Vec<String>, Vec<String>)>,
     /// A Windows preview handler (PDF, Office…) and an error for the file.
     host: Option<crate::preview::PreviewHost>,
+    /// A document drawn by Teka: the file, its time, when it was selected and its view (None — not opened yet).
+    own: Option<(std::path::PathBuf, u64, std::time::Instant, Option<crate::docview::DocView>)>,
     host_err: Option<(PathBuf, String)>,
     still: crate::preview::Still,
     before: crate::preview::Before,
@@ -41,6 +43,8 @@ pub struct Viewer {
     real: Option<(PathBuf, bool)>,
     /// Whether a file needs a handler (a cache of the registry lookup).
     wanted: Option<(PathBuf, bool)>,
+    /// Whether Teka draws the document itself (a cache of the registry lookup too).
+    ours: Option<(PathBuf, bool)>,
     /// The handler was shown in this frame.
     used: bool,
 }
@@ -117,14 +121,45 @@ impl Viewer {
                 self.real = r.map(|r| (e.path.clone(), r));
             }
             let real = self.real.as_ref().is_some_and(|r| r.1);
+            // a document Teka draws itself (PDF, Word, Excel, Markdown)
+            if self.ours.as_ref().is_none_or(|(p, _)| p != &e.path) {
+                self.ours = Some((e.path.clone(), crate::docview::draws_document(&e.path)));
+            }
+            let own = !e.is_dir && real && self.ours.as_ref().is_some_and(|o| o.1);
+            if !own {
+                self.own = None;
+            }
             // a document with a Windows handler (PDF, Office…) — the real preview
-            let doc = (!is_text || matches!(e.ext.as_str(), "md" | "markdown" | "html" | "htm")) && !e.is_dir && real && {
+            let doc = !own && (!is_text || matches!(e.ext.as_str(), "md" | "markdown" | "html" | "htm")) && !e.is_dir && real && {
                 if self.wanted.as_ref().is_none_or(|(p, _)| p != &e.path) {
                     self.wanted = Some((e.path.clone(), crate::preview::wanted(&e.path)));
                 }
                 self.wanted.as_ref().is_some_and(|w| w.1)
             };
-            if doc && self.host_err.as_ref().is_none_or(|(p, _)| p != &e.path) {
+            if own {
+                let time = mtime_key(e.modified);
+                if self.own.as_ref().is_none_or(|o| o.0 != e.path || o.1 != time) {
+                    self.own = Some((e.path.clone(), time, std::time::Instant::now(), None));
+                }
+                let h = (ui.available_height() * 0.62).max(280.0);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+                if let Some((path, _, since, view)) = &mut self.own {
+                    // with an arrow held down files pass by: only the one it stops at is opened
+                    match std::time::Duration::from_millis(150).checked_sub(since.elapsed()) {
+                        Some(left) if view.is_none() => ui.ctx().request_repaint_after(left),
+                        _ => {
+                            let v = view.get_or_insert_with(|| crate::docview::open(path));
+                            let on = ui.visuals().panel_fill;
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt("own-doc"), |ui| {
+                                ui.shrink_clip_rect(rect);
+                                // (the keys belong to the list of files)
+                                v.ui(ui, std::ptr::null_mut(), true, on);
+                            });
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+            } else if doc && self.host_err.as_ref().is_none_or(|(p, _)| p != &e.path) {
                 let h = (ui.available_height() * 0.62).max(280.0);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
                 let vis = rect.intersect(ui.clip_rect());
@@ -193,7 +228,7 @@ impl Viewer {
                 // rows “name: value”; long values are cut so that the pane does not widen
                 let row = |ui: &mut Ui, k: &str, v: String| {
                     ui.horizontal(|ui| {
-                        ui.add_sized([72.0, 18.0], egui::Label::new(RichText::new(k).color(crate::theme::pal().dim)));
+                        crate::app::label_in(ui, [72.0, 18.0], egui::Label::new(RichText::new(k).color(crate::theme::pal().dim)));
                         ui.add(egui::Label::new(v.as_str()).truncate()).on_hover_text(v.as_str());
                     });
                 };
@@ -222,7 +257,7 @@ impl Viewer {
                     self.props = read_bg(&mut self.props_rx, e, crate::win::file_properties).map(|v| (e.path.clone(), e.modified, v));
                     if self.props.is_none() {
                         ui.add_space(4.0);
-                        ui.weak(crate::i18n::t(crate::pane::READING));
+                        ui.weak(crate::pane::READING.t());
                     }
                 }
                 // do not repeat what is already shown above and service “noise” (Windows writes the apostrophe as ’)
@@ -243,7 +278,7 @@ impl Viewer {
                         .show(ui, |ui| {
                             for (k, v) in list {
                                 ui.horizontal(|ui| {
-                                    ui.add_sized([120.0, 18.0], egui::Label::new(RichText::new(k).color(crate::theme::pal().dim)).truncate());
+                                    crate::app::label_in(ui, [120.0, 18.0], egui::Label::new(RichText::new(k).color(crate::theme::pal().dim)).truncate());
                                     ui.add(egui::Label::new(v.as_str()).truncate()).on_hover_text(v.as_str());
                                 });
                             }
@@ -254,7 +289,7 @@ impl Viewer {
                 }
             }
 
-            if is_text && !doc {
+            if is_text && !doc && !own {
                 ui.separator();
                 let fresh = matches!(&self.cache, Some((p, m, _)) if p == &e.path && *m == e.modified);
                 if !fresh {
@@ -262,7 +297,7 @@ impl Viewer {
                 }
                 match self.cache.as_ref().map(|c| &c.2) {
                     None => {
-                        ui.weak(crate::i18n::t(crate::pane::READING));
+                        ui.weak(crate::pane::READING.t());
                     }
                     Some(Text::Shown(s, cut)) => {
                         ui.add(egui::Label::new(RichText::new(s.as_str()).monospace().size(12.5)).wrap());
@@ -304,7 +339,7 @@ impl Viewer {
                 let (_, orig, cur) = self.edit.as_mut().unwrap();
                 for (i, (name, _, _, kind)) in crate::win::META_FIELDS.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.add_sized([72.0, 20.0], egui::Label::new(RichText::new(*name).color(crate::theme::pal().dim)));
+                        crate::app::label_in(ui, [72.0, 20.0], egui::Label::new(RichText::new(name.t()).color(crate::theme::pal().dim)));
                         if *kind == 2 {
                             let n: u32 = cur[i].parse().unwrap_or(0);
                             ui.spacing_mut().item_spacing.x = 0.0;

@@ -28,7 +28,7 @@ impl App {
             #[cfg(debug_assertions)]
             if r.body["cmd"] == "test-command" {
                 if let Some(name) = r.body["id"].as_str().and_then(|id| id.strip_prefix("dlg:")) {
-                    let known = self.test_dialog(name);
+                    let known = self.test_dialog(name, ctx);
                     let _ = r.reply.send(if known { serde_json::json!({"ok": true}) } else { serde_json::json!({"error": "no such dialog"}) });
                     ctx.request_repaint();
                     continue;
@@ -206,6 +206,13 @@ impl App {
         if let Some(e) = errs.into_iter().last() {
             self.status(e);
         }
+        // “Undoing…” would stay on the screen as if it were not over
+        if let Some((_, what)) = self.undoing.take_if(|u| fin.iter().any(|(t, e, _)| e.is_empty() && *t == u.0)) {
+            self.status(crate::tr!("Скасовано: {}", what));
+        }
+        if let Some((_, text)) = self.tell.take_if(|u| fin.iter().any(|(t, e, _)| e.is_empty() && *t == u.0)) {
+            self.status(text);
+        }
         if !fin.is_empty() {
             self.reload_all();
             // the “operation finished” event (0.32) — after the folders are read again
@@ -292,7 +299,7 @@ impl App {
                 let md = std::fs::metadata(&p).ok()?;
                 let name = p.file_name()?.to_string_lossy().into_owned();
                 let mut e = crate::model::make_entry(p, name, &md);
-                e.type_name = self.types.get(&e.ext, e.is_dir);
+                e.type_name = self.types.of(&e);
                 Some(e)
             })
             .collect()
@@ -402,7 +409,7 @@ impl App {
         let tab = self.panes[p].tab_mut();
         if !tab.net_shown {
             tab.entries.clear();
-            tab.error = Some(crate::pane::loading(&d).into());
+            tab.error = Some(crate::pane::loading(&d).t().into());
             tab.resort();
         }
         self.net_lists.push((loc, false, rx));
@@ -499,7 +506,7 @@ impl App {
                     let loc = tab.loc.clone();
                     tab.entries.clear();
                     tab.resort();
-                    tab.error = Some(crate::ftp::LOADING.into());
+                    tab.error = Some(crate::ftp::LOADING.t().into());
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
                         let r = crate::ftp::parse(&url).ok_or_else(|| crate::i18n::t("Невірна адреса FTP").to_string()).and_then(|(site, dir, _)| crate::ftp::list(&site, &dir));
@@ -521,7 +528,7 @@ impl App {
                         tab.fmt_pending = false;
                     }
                     let loc = tab.loc.clone();
-                    tab.error = Some(crate::pane::READING.into());
+                    tab.error = Some(crate::pane::READING.t().into());
                     let (tx, rx) = std::sync::mpsc::channel();
                     let l2 = loc.clone();
                     std::thread::spawn(move || {
@@ -568,13 +575,13 @@ impl App {
                     self.ftp_lists.retain(|x| x.0 != p);
                     let res = res.unwrap_or_else(|_| {
                         self.ftp_lists.push((p, loc, rx, false));
-                        Err(crate::pane::READING.into())
+                        Err(crate::pane::READING.t().into())
                     });
                     let tab = self.panes[p].tabs.get_mut(self.panes[p].active).unwrap();
                     match res {
                         Ok(mut v) => {
                             for e in &mut v {
-                                e.type_name = self.types.get(&e.ext, e.is_dir);
+                                e.type_name = self.types.of(e);
                             }
                             tab.entries = v;
                             tab.error = None;
@@ -679,7 +686,7 @@ impl App {
     fn remote_ready(&mut self, loc: Loc, res: Result<Vec<crate::model::Entry>, String>) {
         // the tab with this folder — in any window; first the one still waiting (two panes can show one place, and
         // each reads it itself)
-        let waiting = |t: &Tab| matches!(t.error.as_deref(), Some(e) if e == crate::ftp::LOADING || e == crate::pane::READING);
+        let waiting = |t: &Tab| matches!(t.error.as_deref(), Some(e) if e == crate::ftp::LOADING.t() || e == crate::pane::READING.t());
         let has_waiting = all_panes!(self).map(|pn| pn.tab()).any(|t| t.loc == loc && waiting(t));
         let Some(tab) = all_panes!(self).map(|pn| pn.tab_mut()).find(|t| t.loc == loc && (!has_waiting || waiting(t))) else { return };
         match res {
@@ -687,7 +694,7 @@ impl App {
                 for e in &mut v {
                     // devices of “Network” come with their own type
                     if e.type_name.is_empty() {
-                        e.type_name = self.types.get(&e.ext, e.is_dir);
+                        e.type_name = self.types.of(e);
                     }
                 }
                 tab.entries = v;
@@ -697,7 +704,7 @@ impl App {
             Err(e) => {
                 tab.entries.clear();
                 tab.resort();
-                if e == crate::ftp::NEED_PASSWORD {
+                if e == crate::ftp::NEED_PASSWORD.t() {
                     if let Loc::Ftp(b, _) = &loc {
                         if let Some((site, _, _)) = crate::ftp::parse(b).filter(|x| x.0.cloud > 0) {
                             tab.error = Some(crate::tr!("Потрібен вхід у {} («{}»)", crate::ftp::kind_label(b), site.host));
@@ -706,7 +713,7 @@ impl App {
                             }
                             return;
                         }
-                        tab.error = Some(crate::tr!("{e} для {b}", e, b));
+                        tab.error = Some(crate::tr!("{e} для {b}", crate::ftp::NEED_PASSWORD.t(), b));
                         if self.dialog.is_none() {
                             self.dialog = Some(Dialog::FtpPassword { base: b.clone(), text: String::new(), save: false, first: true });
                         }
@@ -745,7 +752,7 @@ impl App {
                 let new = job.take_found();
                 if !new.is_empty() {
                     for mut e in new {
-                        e.type_name = self.types.get(&e.ext, e.is_dir);
+                        e.type_name = self.types.of(&e);
                         let key = crate::tools::label_key(&e.path);
                         if let Some(l) = self.labels.get(&key) {
                             e.label = *l;

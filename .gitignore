@@ -11,6 +11,7 @@ teka-md5.cache
 teka-journal.csv
 known_hosts
 teka-cloud.dat
+teka-backup.key
 teka-index.dat
 /lang/
 Резервні копії налаштувань/
@@ -37,3 +38,4 @@ CLAUDE.local.md
 signpath-заявка.md
 teka-crash.log
 teka-crash.new
+teka-wipe.txt

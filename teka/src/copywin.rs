@@ -15,12 +15,26 @@ const SPAN: f64 = 60.0;
 /// How often to take a speed sample, s.
 const STEP: f64 = 0.1;
 
+/// Where the progress of copying is shown.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Place {
+    Nowhere,
+    Window,
+    Toolbar,
+}
+
 #[derive(Default)]
 pub struct CopyWin {
     /// Samples (time, bytes copied) of the current operation.
     hist: Vec<(f64, u64)>,
     /// The operation the history belongs to (the address of `Progress`).
     key: usize,
+    /// How long the operation has really been working, s: without pauses and questions.
+    work: f64,
+    /// When `work` was counted last.
+    seen: Option<std::time::Instant>,
+    /// The operation is long enough to be shown; stays so to its end.
+    long: bool,
     /// The user hid the window for this operation.
     pub hidden: bool,
     /// The window was opened with the button on the toolbar, although “on the toolbar” is chosen in the settings.
@@ -58,6 +72,9 @@ impl CopyWin {
         if k != self.key {
             self.key = k;
             self.hist.clear();
+            self.work = 0.0;
+            self.seen = None;
+            self.long = false;
             self.hidden = false;
             self.forced = false;
             if self.hide_next {
@@ -74,11 +91,36 @@ impl CopyWin {
         }
     }
 
-    /// Whether the window is visible for this operation (`window_mode` — a separate window is chosen in the
-    /// settings).
-    pub fn shown(&mut self, pr: &Arc<Progress>, window_mode: bool) -> bool {
+    /// Where the progress is shown now (`window_mode` — a separate window is chosen in the settings). Nowhere, while the
+    /// question “file already exists” waits for its first answer (nothing has been copied yet), and for an operation that
+    /// is over in a moment: the window would only flash.
+    pub fn place(&mut self, pr: &Arc<Progress>, window_mode: bool) -> Place {
+        // a deletion has no speed to show: only its questions
+        if pr.kind == crate::copier::Kind::Delete {
+            return Place::Nowhere;
+        }
         self.sync(pr);
-        !self.hidden && (window_mode || self.forced)
+        if !self.long {
+            let dt = self.seen.replace(std::time::Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f64());
+            self.long = self.step(dt, pr.waiting(), pr.eta());
+        }
+        if !self.long {
+            Place::Nowhere
+        } else if !self.hidden && (window_mode || self.forced) {
+            Place::Window
+        } else {
+            Place::Toolbar
+        }
+    }
+
+    /// `dt` s have passed; `left` — an estimate of the seconds left. Whether the progress is worth showing.
+    fn step(&mut self, dt: f64, waiting: bool, left: Option<u64>) -> bool {
+        if waiting {
+            return false;
+        }
+        // after a question the whole time of thinking would come at once
+        self.work += dt.min(0.1);
+        self.work >= 0.6 && left.is_none_or(|s| s >= 1)
     }
 
     /// A new “file already exists” question — draw attention (flashing in the taskbar), once per question.
@@ -91,9 +133,9 @@ impl CopyWin {
     }
 
     /// The “Not everything was copied” window: the list of skipped files with the reasons. Returns (is it a move,
-    /// [(folder, files)]) for “Retry skipped”.
+    /// [(folder, files)], [(original, copy)] where only the original has to go) for “Retry skipped”.
     #[allow(clippy::type_complexity)]
-    pub fn summary_ui(&mut self, ctx: &egui::Context) -> Option<(bool, Vec<(std::path::PathBuf, Vec<std::path::PathBuf>)>)> {
+    pub fn summary_ui(&mut self, ctx: &egui::Context) -> Option<(bool, Vec<(std::path::PathBuf, Vec<std::path::PathBuf>)>, Vec<(std::path::PathBuf, std::path::PathBuf)>)> {
         let s = self.summary.as_ref()?;
         let pl = crate::theme::pal();
         let (mut close, mut retry) = (false, false);
@@ -112,7 +154,7 @@ impl CopyWin {
                     }
                     ui.label(RichText::new(crate::tr!("Пропущено файлів: {}", s.failed.len())).strong().size(15.0));
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 egui::Frame::new()
                     .fill(pl.list_bg)
                     .stroke(Stroke::new(1.0, pl.line))
@@ -135,10 +177,10 @@ impl CopyWin {
                     });
                 ui.add_space(8.0);
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if ui.add(crate::menuicons::gbutton(ui, "↺ Повторити пропущені").min_size(vec2(0.0, 28.0))).clicked() {
+                    if ui.add(crate::menuicons::gbutton(ui, k!("↺ Повторити пропущені")).min_size(vec2(0.0, 28.0))).clicked() {
                         retry = true;
                     }
-                    if ui.add(crate::menuicons::gbutton(ui, "📋 Копіювати список").min_size(vec2(0.0, 28.0))).clicked() {
+                    if ui.add(crate::menuicons::gbutton(ui, k!("📋 Копіювати список")).min_size(vec2(0.0, 28.0))).clicked() {
                         let t: Vec<String> = s.failed.iter().map(|(p, _, w)| format!("{}\t{}", p.display(), w)).chain(s.other.iter().cloned()).collect();
                         ui.ctx().copy_text(t.join("\n"));
                     }
@@ -154,15 +196,18 @@ impl CopyWin {
             // the skipped ones — into the same folder where they were to go (grouped by the destination folder)
             let mut groups: Vec<(std::path::PathBuf, Vec<std::path::PathBuf>)> = Vec::new();
             for (src, dst, _) in s.failed {
+                if s.twice.iter().any(|t| t.0 == src) {
+                    continue; // copied already
+                }
                 let d = dst.parent().map(|d| d.to_path_buf()).unwrap_or_default();
                 match groups.iter_mut().find(|g| g.0 == d) {
                     Some(g) => g.1.push(src),
                     None => groups.push((d, vec![src])),
                 }
             }
-            return Some((s.mv, groups));
+            return Some((s.mv, groups, s.twice));
         }
-        if close {
+        if close || crate::app::esc_closes(ctx) {
             self.summary = None;
         }
         None
@@ -209,7 +254,7 @@ impl CopyWin {
         let pl = crate::theme::pal();
         // while paused everything that “moves” is yellow
         let tint = if paused { crate::menuicons::tone_color(crate::menuicons::Tone::Yellow) } else { pl.accent };
-        let title = if pr.mv { crate::i18n::t("Переміщення") } else { crate::i18n::t("Копіювання") };
+        let title = pr.title();
         let area = ctx.content_rect();
         const W: f32 = 460.0;
         let mut hide = false;
@@ -255,7 +300,6 @@ impl CopyWin {
                     f.set_width((r.width() * frac).max(8.0));
                     ui.painter().rect_filled(f, 4.0, tint);
                 }
-                ui.add_space(2.0);
 
                 // ── from → to ──
                 let card = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
@@ -274,7 +318,7 @@ impl CopyWin {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
                     let parent = p.parent().map(|x| x.display().to_string()).unwrap_or_default();
                     ui.horizontal(|ui| {
-                        ui.add_sized(vec2(44.0, 18.0), egui::Label::new(RichText::new(cap).small().color(pl.dim)));
+                        crate::app::label_in(ui, [44.0, 18.0], egui::Label::new(RichText::new(cap).small().color(pl.dim)));
                         if let Some(img) = crate::menuicons::gimage(ui.ctx(), icon, tint, 16.0) {
                             ui.add(img);
                         }
@@ -285,8 +329,10 @@ impl CopyWin {
                     });
                 };
                 card(ui, &mut |ui| {
-                    place(ui, crate::i18n::t("Звідки:"), &pr.from, "📁");
-                    place(ui, crate::i18n::t("Куди:"), &pr.to, "➡");
+                    place(ui, if pr.kind == crate::copier::Kind::Wipe { crate::i18n::t("Диск:") } else { crate::i18n::t("Звідки:") }, &pr.from, "📁");
+                    if !pr.to.is_empty() {
+                        place(ui, crate::i18n::t("Куди:"), &pr.to, "➡");
+                    }
                 });
 
                 // ── tiles with numbers ──
@@ -435,20 +481,25 @@ impl CopyWin {
                 }
 
                 // ── buttons ──
-                ui.add_space(2.0);
                 ui.allocate_ui_with_layout(vec2(W, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let b = crate::menuicons::gbutton(ui, if paused { "▶ Продовжити" } else { "⏸ Пауза" });
+                    let b = crate::menuicons::gbutton(ui, if paused { k!("▶ Продовжити") } else { k!("⏸ Пауза") });
                     if ui.add(b.min_size(vec2(118.0, 26.0))).clicked() {
                         pr.paused.store(!paused, Relaxed);
                     }
                     let red = crate::menuicons::tone_color(crate::menuicons::Tone::Red);
-                    let b = crate::menuicons::gbutton_c(ui, "✕ Скасувати", Some(red));
-                    if ui.add(b.min_size(vec2(110.0, 26.0))).clicked() {
+                    // a file that has been begun is erased to its end: that may take half a minute
+                    let stops = pr.cancel.load(Relaxed);
+                    let b = match pr.kind {
+                        _ if !stops => crate::menuicons::gbutton_c(ui, k!("✕ Скасувати"), Some(red)),
+                        crate::copier::Kind::Erase => egui::Button::new(crate::i18n::t("Дотираю поточний файл…")),
+                        _ => egui::Button::new(crate::i18n::t("Зупиняю…")),
+                    };
+                    if ui.add_enabled(!stops, b.min_size(vec2(110.0, 26.0))).clicked() {
                         pr.cancel.store(true, Relaxed);
                         pr.answer(crate::copier::Answer::Cancel, false);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let b = crate::menuicons::gbutton(ui, "⏷ Сховати");
+                        let b = crate::menuicons::gbutton(ui, k!("⏷ Сховати"));
                         if ui.add(b.min_size(vec2(96.0, 26.0))).on_hover_text(crate::i18n::t("Хід лишиться на панелі інструментів; клік по ньому відкриє вікно")).clicked() {
                             hide = true;
                         }
@@ -467,6 +518,18 @@ impl CopyWin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No window during the first question and for a short operation; once open, it stays.
+    #[test]
+    fn shown_only_when_it_takes_time() {
+        let mut w = CopyWin::default();
+        assert!((0..200).all(|_| !w.step(0.05, true, None)), "a question");
+        assert!(!w.step(10.0, false, Some(9)), "the time of thinking is not work");
+        assert!((0..9).all(|_| !w.step(0.05, false, Some(9))));
+        assert!((0..3).any(|_| w.step(0.05, false, Some(9))));
+        let mut w = CopyWin::default();
+        assert!((0..100).all(|_| !w.step(0.05, false, Some(0))), "almost done");
+    }
 
     #[test]
     fn speed_now_from_history() {

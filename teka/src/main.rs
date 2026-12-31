@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 
+#[macro_use]
+mod i18n;
 mod app;
 mod backdrop;
 #[cfg(debug_assertions)]
@@ -19,6 +21,8 @@ mod darkdoc;
 mod ctxmenu;
 mod docview;
 mod dupes;
+mod erase;
+mod errtext;
 mod evalcol;
 mod everything;
 mod format;
@@ -35,17 +39,19 @@ mod cloud;
 mod icons;
 mod imaging;
 mod imgview;
-mod i18n;
 mod install;
 mod jobs;
 mod keys;
 mod langfiles;
 mod libarc;
 mod list;
+mod mdpics;
 mod menuicons;
 mod model;
 mod pane;
+mod office;
 mod panel;
+mod pdfview;
 mod present;
 mod preview;
 mod propwin;
@@ -53,6 +59,7 @@ mod remote;
 mod rename;
 mod rhaiscript;
 mod script;
+mod seal;
 mod columns;
 mod copyfilter;
 mod decoders;
@@ -76,6 +83,7 @@ mod tree;
 mod update;
 mod userbars;
 mod viewer;
+mod virtdrop;
 mod win;
 
 use eframe::egui;
@@ -115,10 +123,33 @@ fn main() -> eframe::Result<()> {
 
     // Installing into the system and uninstalling (install.rs): TekaSetup.exe / --install, --uninstall; steps that
     // need administrator rights (Teka in Program Files) are a separate launch
+    // one Teka for all users of the PC: what is shared is written with administrator rights
+    if let Some(i) = args.iter().position(|a| a == "--install-all") {
+        let (Some(dir), Some(lang), Some(what)) = (args.get(i + 1), args.get(i + 2), args.get(i + 3)) else { std::process::exit(2) };
+        std::process::exit(if install::install_all(dir.as_ref(), lang, what).is_ok() { 0 } else { 1 });
+    }
+    if args.iter().any(|a| a == "--remove-all") {
+        std::process::exit(install::remove_all());
+    }
+    if args.iter().any(|a| a == "--forget-all") {
+        install::forget_all();
+        if !args.iter().any(|a| a == "--install-files") {
+            std::process::exit(0);
+        }
+    }
     if let Some(i) = args.iter().position(|a| a == "--install-files" || a == "--apply-update") {
         let (Some(a), Some(b)) = (args.get(i + 1), args.get(i + 2)) else { std::process::exit(2) };
         let r = if args[i] == "--install-files" { install::copy_files(a.as_ref(), b.as_ref()) } else { update::apply_elevated(a.as_ref(), b.as_ref()) };
         std::process::exit(if r.is_ok() { 0 } else { 1 });
+    }
+    // the old places of compressed files (erase.rs): moving clusters needs administrator rights
+    if let Some(i) = args.iter().position(|a| a == "--cover-clusters") {
+        let (Some(volume), Some(list)) = (args.get(i + 1), args.get(i + 2)) else { std::process::exit(2) };
+        std::process::exit(match erase::cover_from(volume, list.as_ref()) {
+            Ok(true) => 0,
+            Ok(false) => 2,
+            Err(_) => 1,
+        });
     }
     if args.iter().any(|a| a == "--uninstall") {
         let code = install::run_uninstall(install::is_silent(&args));
